@@ -1,0 +1,12 @@
+[package]
+name = "kakatui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-openai = "0.43.0"
+color-eyre = "0.6.5"
+ratatui = {version = "0.29.0", features = ["all-widgets","unstable-rendered-line-info"]}
+textwrap = "0.16.4"
+tokio = "1.54.1"
+tui-textarea = { version = "0.7.0", features = ["ratatui"] }
