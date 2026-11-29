@@ -8,9 +8,9 @@ use ratatui::{
     },
 };
 
-use crate::{app::app::App, ui::components::bottom_rect::bottom_rect};
+use crate::{app::App, ui::components::bottom_rect::bottom_rect};
 
-pub fn render_mode_window(frame: &mut Frame, app: &mut App) {
+pub fn render_mode_window(frame: &mut Frame, app: &App) {
     let rect = bottom_rect(50, frame.area());
 
     let block = Block::default()

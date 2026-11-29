@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, List, ListItem},
 };
 
-use crate::{App, ui::theme};
+use crate::{app::App, ui::theme};
 
 pub fn render_command_popup(app: &App, input_area: Rect, frame: &mut Frame) {
     let filtered = app.get_filtered_commands();

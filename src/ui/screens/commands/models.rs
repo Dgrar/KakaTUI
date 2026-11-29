@@ -9,11 +9,11 @@ use ratatui::{
 };
 
 use crate::{
-    app::app::{App, MODELS},
+    app::{App, MODELS},
     ui::components::bottom_rect::bottom_rect,
 };
 
-pub fn render_models_window(frame: &mut Frame, app: &mut App) {
+pub fn render_models_window(frame: &mut Frame, app: &App) {
     let rect = bottom_rect(50, frame.area());
 
     let block = Block::default()
@@ -61,7 +61,6 @@ pub fn render_models_window(frame: &mut Frame, app: &mut App) {
             .fg(Color::Black)
             .add_modifier(Modifier::BOLD),
     );
-    app.popup_index = app.popup_index.min(3);
     let mut list_state = ListState::default().with_selected(Some(app.popup_index));
     frame.render_stateful_widget(list, layout[2], &mut list_state);
 
