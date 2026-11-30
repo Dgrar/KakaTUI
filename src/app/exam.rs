@@ -1,7 +1,10 @@
+use crate::app::App;
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum QuestionType {
-    OneCorrect([String; 4]),
-    MultipleElection([String; 4]),
+    Submit,
+    OneCorrect(([String; 4], usize)),
+    MultipleElection(([String; 4], Vec<usize>)),
     ShortAnswer,
 }
 
@@ -14,10 +17,10 @@ pub struct Question {
 impl Question {
     pub fn option_count(&self) -> usize {
         match &self.question_type {
-            QuestionType::OneCorrect(options) | QuestionType::MultipleElection(options) => {
-                options.len()
-            }
+            QuestionType::OneCorrect((options, _))
+            | QuestionType::MultipleElection((options, _)) => options.len(),
             QuestionType::ShortAnswer => 0,
+            QuestionType::Submit => 2,
         }
     }
 }
@@ -29,4 +32,42 @@ pub enum ExamAnswer {
     OneAnswer(usize),
     MultipleElection(Vec<usize>),
     ShortAnswer(String),
+}
+
+impl<'a> App<'a> {
+    pub fn submit_exam(&mut self) -> f32 {
+        let score = self
+            .questions
+            .iter()
+            .zip(&self.answers)
+            .map(
+                |(question, answer)| match (&question.question_type, answer) {
+                    (
+                        QuestionType::OneCorrect((_, correct_idx)),
+                        ExamAnswer::OneAnswer(answer_idx),
+                    ) => {
+                        if correct_idx == answer_idx {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    (
+                        QuestionType::MultipleElection((_, correct_idxs)),
+                        ExamAnswer::MultipleElection(answer_idxs),
+                    ) => {
+                        let matches = (0..4)
+                            .filter(|idx| correct_idxs.contains(idx) == answer_idxs.contains(idx))
+                            .count();
+
+                        matches as f32 * 0.25
+                    }
+
+                    _ => 0.0,
+                },
+            )
+            .sum::<f32>();
+
+        score / (self.answers.len() - 1) as f32 * 10.0
+    }
 }

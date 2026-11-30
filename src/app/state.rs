@@ -55,12 +55,15 @@ impl<'a> App<'a> {
     fn start_demo_exam(&mut self) {
         self.questions = vec![Question {
             question: "¿Que framework he usado?".to_string(),
-            question_type: QuestionType::OneCorrect([
-                "Django".to_string(),
-                "FastAPI".to_string(),
-                "SpringBoot".to_string(),
-                "Axum".to_string(),
-            ]),
+            question_type: QuestionType::OneCorrect((
+                [
+                    "Django".to_string(),
+                    "FastAPI".to_string(),
+                    "SpringBoot".to_string(),
+                    "Axum".to_string(),
+                ],
+                0,
+            )),
         }];
         self.answers = vec![ExamAnswer::default()];
         self.question_index = 0;
@@ -68,12 +71,20 @@ impl<'a> App<'a> {
         self.status = Status::Examining;
         self.questions.push(Question {
             question: "¿Que medidas hemos usado para evitar DDOS en el login?".to_string(),
-            question_type: QuestionType::MultipleElection([
-                "Logins lentos".to_string(),
-                "Cachear intentos".to_string(),
-                "Bloquear IPs sospechosas".to_string(),
-                "Ninguna de las anteriores".to_string(),
-            ]),
+            question_type: QuestionType::MultipleElection((
+                [
+                    "Logins lentos".to_string(),
+                    "Cachear intentos".to_string(),
+                    "Bloquear IPs sospechosas".to_string(),
+                    "Ninguna de las anteriores".to_string(),
+                ],
+                vec![0, 1, 2],
+            )),
+        });
+
+        self.questions.push(Question {
+            question: "Submit".to_string(),
+            question_type: QuestionType::Submit,
         });
     }
 

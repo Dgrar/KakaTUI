@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph},
 };
 
 use crate::{
@@ -40,13 +40,17 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
         .horizontal_margin(2)
         .split(inner);
 
-    let title = Paragraph::new(format!(
-        "{} {}/{}",
-        question.question,
-        app.question_index + 1,
-        app.questions.len()
-    ))
-    .style(Style::default().add_modifier(Modifier::BOLD));
+    let title = if question.question_type != QuestionType::Submit {
+        Paragraph::new(format!(
+            "{} {}/{}",
+            question.question,
+            app.question_index + 1,
+            app.questions.len() - 1
+        ))
+        .style(Style::default().add_modifier(Modifier::BOLD))
+    } else {
+        Paragraph::new("Submit")
+    };
     frame.render_widget(title, layout[0]);
 
     let answer = app.current_answer();
@@ -62,6 +66,7 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             };
 
             let items: Vec<ListItem> = options
+                .0
                 .iter()
                 .enumerate()
                 .map(|(index, option_text)| {
@@ -101,6 +106,7 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             };
 
             let items: Vec<ListItem> = options
+                .0
                 .iter()
                 .enumerate()
                 .map(|(index, option_text)| {
@@ -112,7 +118,7 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
 
                     ListItem::new(Line::from(vec![
                         Span::styled(mark, Style::default().fg(Color::Green)),
-                        Span::raw(option_text.as_str()),
+                        Span::raw(option_text),
                     ]))
                 })
                 .collect();
@@ -144,6 +150,63 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             ));
 
             frame.render_widget(footer, layout[3]);
+        }
+        QuestionType::Submit => {
+            let submit_layout = Layout::default()
+                .direction(Direction::Vertical)
+                .flex(ratatui::layout::Flex::SpaceBetween)
+                .constraints([Constraint::Length(1), Constraint::Length(3)])
+                .margin(2)
+                .split(rect);
+
+            let submit_columns = Layout::default()
+                .direction(Direction::Horizontal)
+                .flex(ratatui::layout::Flex::SpaceBetween)
+                .constraints([Constraint::Min(12), Constraint::Min(12)])
+                .spacing(10)
+                .horizontal_margin(6)
+                .split(submit_layout[1]);
+
+            let cancel_style = if app.popup_index == 0 {
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::LightBlue)
+            };
+
+            let button_cancel = Paragraph::new("Cancel")
+                .style(cancel_style)
+                .centered()
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(cancel_style)
+                        .padding(Padding::horizontal(1)),
+                );
+
+            let submit_style = if app.popup_index == 1 {
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::LightBlue)
+            };
+
+            let button_submit = Paragraph::new("Submit")
+                .style(submit_style)
+                .centered()
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(submit_style)
+                        .padding(Padding::horizontal(1)),
+                );
+
+            frame.render_widget(button_cancel, submit_columns[0]);
+            frame.render_widget(button_submit, submit_columns[1]);
         }
     }
 }

@@ -291,6 +291,23 @@ impl<'a> App<'a> {
                 }
                 _ => {}
             },
+            QuestionType::Submit => match (key.modifiers, key.code) {
+                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(),
+                (KeyModifiers::NONE, KeyCode::Left) => {
+                    self.popup_index = self.popup_index.saturating_sub(1);
+                }
+                (KeyModifiers::NONE, KeyCode::Right) => {
+                    if self.popup_index + 1 < option_count {
+                        self.popup_index += 1;
+                    }
+                }
+                (KeyModifiers::NONE, KeyCode::Enter) => match self.popup_index {
+                    0 => self.question_index = 0,
+                    1 => self.current_model = self.submit_exam().to_string(),
+                    _ => {}
+                },
+                _ => {}
+            },
         }
     }
 }
