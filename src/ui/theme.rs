@@ -19,3 +19,11 @@ pub fn get_message_style(message_type: &MessageType) -> Style {
         MessageType::CommandResult => Style::default().fg(Color::DarkGray),
     }
 }
+
+pub fn get_grade_color(grade: f32) -> Color {
+    if grade < 5.0 {
+        Color::Rgb(200, 10, 10)
+    } else {
+        Color::Rgb(10, 240, 10)
+    }
+}

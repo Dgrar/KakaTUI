@@ -1,6 +1,7 @@
 use crate::app::App;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Deserialize)]
 pub enum QuestionType {
     Submit,
     OneCorrect(([String; 4], usize)),
@@ -8,7 +9,7 @@ pub enum QuestionType {
     ShortAnswer,
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Deserialize)]
 pub struct Question {
     pub question: String,
     pub question_type: QuestionType,
@@ -25,7 +26,7 @@ impl Question {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Clone)]
+#[derive(Debug, Default, PartialEq, Clone, Serialize)]
 pub enum ExamAnswer {
     #[default]
     None,

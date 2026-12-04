@@ -303,7 +303,7 @@ impl<'a> App<'a> {
                 }
                 (KeyModifiers::NONE, KeyCode::Enter) => match self.popup_index {
                     0 => self.question_index = 0,
-                    1 => self.current_model = self.submit_exam().to_string(),
+                    1 => self.current_grade = Some(self.submit_exam()),
                     _ => {}
                 },
                 _ => {}

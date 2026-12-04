@@ -42,7 +42,13 @@ pub fn render(app: &App, area: Rect, frame: &mut Frame) {
             Span::styled(" v0.1.0", Style::default().fg(Color::DarkGray)),
         ]),
         Line::from(Span::styled(
-            "~/kakatui · main",
+            format!(
+                "~/{} · main",
+                app.current_dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap()
+            ),
             Style::default().fg(Color::DarkGray),
         )),
         Line::from(Span::styled(

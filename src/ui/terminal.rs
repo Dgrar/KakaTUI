@@ -1,10 +1,10 @@
-use std::io::stdout;
+use std::{io::stdout, time::Duration};
 
 use color_eyre::Result;
 use ratatui::{
     DefaultTerminal,
     crossterm::{
-        event::{DisableMouseCapture, EnableMouseCapture},
+        event::{self, DisableMouseCapture, EnableMouseCapture},
         execute,
     },
 };
@@ -32,7 +32,9 @@ pub fn execute_tui(app: &mut App) -> Result<()> {
 pub fn render(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     loop {
         terminal.draw(|frame| chat(frame, app))?;
-        if let EventResult::Cancel = app.handle_events()? {
+        if event::poll(Duration::from_millis(80))?
+            && let EventResult::Cancel = app.handle_events()?
+        {
             break;
         }
     }

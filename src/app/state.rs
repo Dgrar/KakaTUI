@@ -1,4 +1,11 @@
+use std::{
+    env,
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
 use ratatui::style::Style;
+use tokio::time::sleep;
 use tui_textarea::TextArea;
 
 use super::{
@@ -26,6 +33,9 @@ pub struct App<'a> {
     pub question_index: usize,
     pub questions: Vec<Question>,
     pub answers: Vec<ExamAnswer>,
+    pub current_grade: Option<f32>,
+    pub grade_revealed: bool,
+    pub current_dir: PathBuf,
 }
 
 impl<'a> Default for App<'a> {
@@ -45,6 +55,9 @@ impl<'a> Default for App<'a> {
             question_index: 0,
             questions: Vec::new(),
             answers: Vec::new(),
+            current_grade: None,
+            grade_revealed: false,
+            current_dir: env::current_dir().unwrap(),
         };
         app.start_demo_exam();
         app
@@ -106,19 +119,19 @@ impl<'a> App<'a> {
         if prompt.trim().is_empty() {
             return;
         }
-
+        self.status = Status::Working;
         self.messages.push(Message {
             content: prompt,
             message_type: MessageType::Prompt,
         });
 
+        self.reset_input();
+        self.auto_scroll = true;
+
         self.messages.push(Message {
             content: "Agente respondiendo...".to_string(),
             message_type: MessageType::Message,
         });
-
-        self.reset_input();
-        self.auto_scroll = true;
     }
 
     pub fn get_filtered_commands(&self) -> Vec<&'static SlashCommand> {

@@ -1,14 +1,18 @@
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
+    layout::{Constraint, Direction, Layout, Margin},
+    style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph},
 };
+use tui_big_text::{BigText, BigTextBuilder, PixelSize};
 
 use crate::{
     app::{App, ExamAnswer, QuestionType},
-    ui::{components::bottom_rect::bottom_rect, theme::get_footed_color},
+    ui::{
+        components::bottom_rect::bottom_rect,
+        theme::{get_footed_color, get_grade_color},
+    },
 };
 
 pub fn create_exam_window(frame: &mut Frame, app: &App) {
@@ -155,7 +159,11 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             let submit_layout = Layout::default()
                 .direction(Direction::Vertical)
                 .flex(ratatui::layout::Flex::SpaceBetween)
-                .constraints([Constraint::Length(1), Constraint::Length(3)])
+                .constraints([
+                    Constraint::Length(1),
+                    Constraint::Length(4),
+                    Constraint::Length(3),
+                ])
                 .margin(2)
                 .split(rect);
 
@@ -165,7 +173,7 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
                 .constraints([Constraint::Min(12), Constraint::Min(12)])
                 .spacing(10)
                 .horizontal_margin(6)
-                .split(submit_layout[1]);
+                .split(submit_layout[2]);
 
             let cancel_style = if app.popup_index == 0 {
                 Style::default()
@@ -174,18 +182,6 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             } else {
                 Style::default().fg(Color::LightBlue)
             };
-
-            let button_cancel = Paragraph::new("Cancel")
-                .style(cancel_style)
-                .centered()
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .border_style(cancel_style)
-                        .padding(Padding::horizontal(1)),
-                );
-
             let submit_style = if app.popup_index == 1 {
                 Style::default()
                     .fg(Color::Yellow)
@@ -193,20 +189,54 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             } else {
                 Style::default().fg(Color::LightBlue)
             };
+            let button_submit = Paragraph::new(if app.current_grade.is_none() {
+                "Submit"
+            } else {
+                "Continue"
+            })
+            .style(submit_style)
+            .centered()
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(submit_style)
+                    .padding(Padding::horizontal(1)),
+            );
 
-            let button_submit = Paragraph::new("Submit")
-                .style(submit_style)
-                .centered()
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .border_style(submit_style)
-                        .padding(Padding::horizontal(1)),
-                );
+            if let Some(grade) = app.current_grade {
+                let big_text = BigText::builder()
+                    .pixel_size(tui_big_text::PixelSize::Quadrant)
+                    .style(Style::default().fg(get_grade_color(grade)).bold())
+                    .lines(vec![grade.to_string().into()])
+                    .centered()
+                    .build();
 
-            frame.render_widget(button_cancel, submit_columns[0]);
-            frame.render_widget(button_submit, submit_columns[1]);
+                frame.render_widget(big_text, submit_layout[1]);
+            }
+
+            if app.current_grade.is_none() {
+                let button_cancel = Paragraph::new("Cancel")
+                    .style(cancel_style)
+                    .centered()
+                    .block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .border_style(cancel_style)
+                            .padding(Padding::horizontal(1)),
+                    );
+
+                frame.render_widget(button_cancel, submit_columns[0]);
+            }
+            frame.render_widget(
+                button_submit,
+                if app.current_grade.is_none() {
+                    submit_columns[1]
+                } else {
+                    submit_layout[2].inner(Margin::new(20, 0))
+                },
+            );
         }
     }
 }
