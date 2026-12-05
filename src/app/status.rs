@@ -4,7 +4,6 @@ pub enum Status {
     Idle,
     Working,
     Examining,
-    Correcting,
 }
 
 impl Status {
@@ -13,7 +12,6 @@ impl Status {
             Self::Examining => "EXAM LOCK · respond to keep building",
             Self::Idle => "IDLE · start building now",
             Self::Working => "WORKING · your agent is working",
-            Self::Correcting => "CORRECTING · Your exam is being corrected",
         }
     }
 }

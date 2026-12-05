@@ -5,7 +5,6 @@ use std::{
 };
 
 use ratatui::style::Style;
-use tokio::time::sleep;
 use tui_textarea::TextArea;
 
 use super::{
@@ -18,12 +17,12 @@ use super::{
 };
 
 #[derive(Debug)]
-pub struct App<'a> {
+pub struct App {
     pub messages: Vec<Message>,
     pub scroll_y: u16,
     pub auto_scroll: bool,
     pub max_scroll: u16,
-    pub text_area: TextArea<'a>,
+    pub text_area: TextArea<'static>,
     pub status: Status,
     pub mode: Mode,
     pub current_model: String,
@@ -34,13 +33,12 @@ pub struct App<'a> {
     pub questions: Vec<Question>,
     pub answers: Vec<ExamAnswer>,
     pub current_grade: Option<f32>,
-    pub grade_revealed: bool,
     pub current_dir: PathBuf,
 }
 
-impl<'a> Default for App<'a> {
+impl Default for App {
     fn default() -> Self {
-        let mut app = Self {
+        Self {
             messages: Vec::new(),
             scroll_y: 0,
             auto_scroll: true,
@@ -56,16 +54,13 @@ impl<'a> Default for App<'a> {
             questions: Vec::new(),
             answers: Vec::new(),
             current_grade: None,
-            grade_revealed: false,
             current_dir: env::current_dir().unwrap(),
-        };
-        app.start_demo_exam();
-        app
+        }
     }
 }
 
-impl<'a> App<'a> {
-    fn start_demo_exam(&mut self) {
+impl App {
+    pub fn start_demo_exam(&mut self) {
         self.questions = vec![Question {
             question: "¿Que framework he usado?".to_string(),
             question_type: QuestionType::OneCorrect((
@@ -96,9 +91,49 @@ impl<'a> App<'a> {
         });
 
         self.questions.push(Question {
+            question: "¿Que lenguaje de programación usa este proyecto?".to_string(),
+            question_type: QuestionType::OneCorrect((
+                [
+                    "Rust".to_string(),
+                    "Go".to_string(),
+                    "C++".to_string(),
+                    "Zig".to_string(),
+                ],
+                0,
+            )),
+        });
+
+        self.questions.push(Question {
+            question: "¿Que librería se usa para dibujar la interfaz en la terminal?".to_string(),
+            question_type: QuestionType::OneCorrect((
+                [
+                    "Ratatui".to_string(),
+                    "Tauri".to_string(),
+                    "Egui".to_string(),
+                    "Slint".to_string(),
+                ],
+                0,
+            )),
+        });
+
+        self.questions.push(Question {
+            question: "¿Que características debe tener un buen TUI?".to_string(),
+            question_type: QuestionType::MultipleElection((
+                [
+                    "Respuesta rápida".to_string(),
+                    "Atajos de teclado".to_string(),
+                    "Interfaz clara".to_string(),
+                    "Ninguna de las anteriores".to_string(),
+                ],
+                vec![0, 1, 2],
+            )),
+        });
+
+        self.questions.push(Question {
             question: "Submit".to_string(),
             question_type: QuestionType::Submit,
         });
+        self.current_grade = None;
     }
 
     pub fn configure_textarea(&mut self) {
@@ -114,7 +149,7 @@ impl<'a> App<'a> {
         self.configure_textarea();
     }
 
-    pub(crate) fn send_message(&mut self) {
+    pub(crate) async fn send_message(&mut self) {
         let prompt = self.text_area.lines().join("\n");
         if prompt.trim().is_empty() {
             return;

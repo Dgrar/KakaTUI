@@ -1,13 +1,14 @@
 use color_eyre::Result;
+mod agent;
 mod app;
 mod ui;
 
 use ui::terminal::execute_tui;
 
 use crate::app::App;
-
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let mut app = App::default();
-
-    execute_tui(&mut app)
+    color_eyre::install();
+    execute_tui(&mut app).await
 }

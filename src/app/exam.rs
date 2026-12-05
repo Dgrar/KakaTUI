@@ -1,7 +1,7 @@
 use crate::app::App;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
 pub enum QuestionType {
     Submit,
     OneCorrect(([String; 4], usize)),
@@ -9,7 +9,7 @@ pub enum QuestionType {
     ShortAnswer,
 }
 
-#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct Question {
     pub question: String,
     pub question_type: QuestionType,
@@ -35,7 +35,7 @@ pub enum ExamAnswer {
     ShortAnswer(String),
 }
 
-impl<'a> App<'a> {
+impl App {
     pub fn submit_exam(&mut self) -> f32 {
         let score = self
             .questions

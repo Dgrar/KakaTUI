@@ -16,14 +16,14 @@ pub enum EventResult {
     Continue,
 }
 
-impl<'a> App<'a> {
-    pub fn handle_events(&mut self) -> Result<EventResult> {
+impl App {
+    pub async fn handle_events(&mut self) -> Result<EventResult> {
         match event::read()? {
             event::Event::Key(key) => {
                 if key.kind != KeyEventKind::Press {
                     return Ok(EventResult::Continue);
                 }
-                self.handle_key(key)
+                self.handle_key(key).await
             }
             event::Event::Mouse(mouse) => {
                 self.handle_mouse(mouse);
@@ -33,7 +33,7 @@ impl<'a> App<'a> {
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent) -> Result<EventResult> {
+    async fn handle_key(&mut self, key: KeyEvent) -> Result<EventResult> {
         let filtered = self.get_filtered_commands();
 
         if !filtered.is_empty() {
@@ -64,7 +64,12 @@ impl<'a> App<'a> {
                 self.auto_scroll = true;
             }
             (KeyModifiers::NONE, KeyCode::Enter) => match self.mode {
-                Mode::Build | Mode::Plan => self.send_message(),
+                Mode::Build | Mode::Plan => {
+                    self.send_message().await;
+                    //self.start_demo_exam();
+                    //self.create_lock()?;
+                    //self.create_session_state()?;
+                }
                 Mode::Shell => {
                     self.send_message();
                     self.mode = self.mode.change_to_next();
@@ -201,7 +206,7 @@ impl<'a> App<'a> {
         self.popup_index = 0;
     }
 
-    fn handle_exam_key(&mut self, key: KeyEvent) {
+    fn handle_exam_key(&mut self, key: KeyEvent) -> Result<()> {
         if self.answers.len() < self.questions.len() {
             self.answers
                 .resize(self.questions.len(), ExamAnswer::default());
@@ -209,7 +214,7 @@ impl<'a> App<'a> {
 
         let (option_count, question_type) = {
             let Some(question) = self.questions.get(self.question_index) else {
-                return;
+                return Ok(());
             };
             (question.option_count(), question.question_type.clone())
         };
@@ -292,7 +297,7 @@ impl<'a> App<'a> {
                 _ => {}
             },
             QuestionType::Submit => match (key.modifiers, key.code) {
-                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(),
+                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(), // Esto es debug, en el examen real tendrás que completarlo
                 (KeyModifiers::NONE, KeyCode::Left) => {
                     self.popup_index = self.popup_index.saturating_sub(1);
                 }
@@ -301,13 +306,23 @@ impl<'a> App<'a> {
                         self.popup_index += 1;
                     }
                 }
-                (KeyModifiers::NONE, KeyCode::Enter) => match self.popup_index {
-                    0 => self.question_index = 0,
-                    1 => self.current_grade = Some(self.submit_exam()),
-                    _ => {}
-                },
+                (KeyModifiers::NONE, KeyCode::Enter) => {
+                    if self.current_grade.is_some() {
+                        self.close_exam();
+                        self.questions.clear();
+                        self.create_lock()?;
+                        self.create_session_state()?;
+                    } else {
+                        match self.popup_index {
+                            0 => self.question_index = 0,
+                            1 => self.current_grade = Some(self.submit_exam()),
+                            _ => {}
+                        }
+                    }
+                }
                 _ => {}
             },
         }
+        Ok(())
     }
 }

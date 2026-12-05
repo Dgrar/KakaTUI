@@ -14,7 +14,7 @@ use crate::{
     ui::screens::chat::chat,
 };
 
-pub fn execute_tui(app: &mut App) -> Result<()> {
+pub async fn execute_tui(app: &mut App) -> Result<()> {
     app.configure_textarea();
     color_eyre::install()?;
 
@@ -33,7 +33,7 @@ pub fn render(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     loop {
         terminal.draw(|frame| chat(frame, app))?;
         if event::poll(Duration::from_millis(80))?
-            && let EventResult::Cancel = app.handle_events()?
+        //&& let EventResult::Cancel = app.handle_events()?
         {
             break;
         }

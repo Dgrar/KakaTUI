@@ -1,0 +1,30 @@
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::{
+    agent::traits::{CodingAgent, Judge},
+    app::{
+        exam::Question,
+        types::{AgentTurnOutput, Veredict},
+    },
+};
+
+pub enum AgentRequest {
+    RunTurn {
+        prompt: String,
+        context_files: Vec<String>,
+    },
+    ChangeModel(String),
+    Cancel,
+    Shutdown,
+    GenerateQuestion,
+    EvaluateAnswer,
+}
+
+pub enum AgentEvent {
+    Started,
+    Delta(String),
+    Finished(AgentTurnOutput),
+    QuestionReady(Question),
+    VeredictReady(Veredict),
+    Error(String),
+}
