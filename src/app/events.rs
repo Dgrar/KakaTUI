@@ -2,6 +2,12 @@ use color_eyre::Result;
 use ratatui::crossterm::event::{
     self, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
 };
+use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
+
+use crate::{
+    agent::worker::AgentEvent,
+    app::{message::Message, status::Status},
+};
 
 use super::{
     command::{MODELS, SlashCommand},
@@ -17,13 +23,13 @@ pub enum EventResult {
 }
 
 impl App {
-    pub async fn handle_events(&mut self) -> Result<EventResult> {
+    pub fn handle_events(&mut self) -> Result<EventResult> {
         match event::read()? {
             event::Event::Key(key) => {
                 if key.kind != KeyEventKind::Press {
                     return Ok(EventResult::Continue);
                 }
-                self.handle_key(key).await
+                self.handle_key(key)
             }
             event::Event::Mouse(mouse) => {
                 self.handle_mouse(mouse);
@@ -33,7 +39,7 @@ impl App {
         }
     }
 
-    async fn handle_key(&mut self, key: KeyEvent) -> Result<EventResult> {
+    fn handle_key(&mut self, key: KeyEvent) -> Result<EventResult> {
         let filtered = self.get_filtered_commands();
 
         if !filtered.is_empty() {
@@ -65,13 +71,13 @@ impl App {
             }
             (KeyModifiers::NONE, KeyCode::Enter) => match self.mode {
                 Mode::Build | Mode::Plan => {
-                    self.send_message().await;
+                    self.send_message()?;
                     //self.start_demo_exam();
                     //self.create_lock()?;
                     //self.create_session_state()?;
                 }
                 Mode::Shell => {
-                    self.send_message();
+                    self.send_message()?;
                     self.mode = self.mode.change_to_next();
                 }
             },
@@ -324,5 +330,38 @@ impl App {
             },
         }
         Ok(())
+    }
+    fn apply_agent_event(&mut self, event: AgentEvent) {
+        match event {
+            AgentEvent::Started => self.status = Status::Working,
+            AgentEvent::Error(err) => {
+                self.messages.push(Message {
+                    content: err,
+                    message_type: super::MessageType::Error,
+                });
+                self.status = Status::Idle;
+            }
+            AgentEvent::Finished(output) => {
+                self.messages.push(Message {
+                    content: output.reply,
+                    message_type: super::MessageType::Message,
+                });
+                self.status = Status::Idle;
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn drain_agent_events(app: &mut App, recept: &mut UnboundedReceiver<AgentEvent>) {
+    loop {
+        match recept.try_recv() {
+            Ok(event) => {
+                app.apply_agent_event(event);
+            }
+
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => break,
+        }
     }
 }

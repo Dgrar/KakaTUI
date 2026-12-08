@@ -4,8 +4,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use color_eyre::eyre::Result;
 use ratatui::style::Style;
+use tokio::sync::mpsc::UnboundedSender;
 use tui_textarea::TextArea;
+
+use crate::agent::worker::AgentRequest;
 
 use super::{
     command::{COMMANDS, MODELS, SlashCommand},
@@ -34,6 +38,7 @@ pub struct App {
     pub answers: Vec<ExamAnswer>,
     pub current_grade: Option<f32>,
     pub current_dir: PathBuf,
+    pub agent_tx: Option<UnboundedSender<AgentRequest>>,
 }
 
 impl Default for App {
@@ -55,6 +60,7 @@ impl Default for App {
             answers: Vec::new(),
             current_grade: None,
             current_dir: env::current_dir().unwrap(),
+            agent_tx: None,
         }
     }
 }
@@ -149,24 +155,29 @@ impl App {
         self.configure_textarea();
     }
 
-    pub(crate) async fn send_message(&mut self) {
+    pub(crate) fn send_message(&mut self) -> Result<()> {
         let prompt = self.text_area.lines().join("\n");
         if prompt.trim().is_empty() {
-            return;
+            return Ok(());
         }
         self.status = Status::Working;
         self.messages.push(Message {
-            content: prompt,
+            content: prompt.clone(),
             message_type: MessageType::Prompt,
         });
 
         self.reset_input();
+
+        if let Some(tx) = &mut self.agent_tx {
+            let _ = tx.send(AgentRequest::RunTurn {
+                prompt,
+                context_files: vec![],
+            });
+        }
+
         self.auto_scroll = true;
 
-        self.messages.push(Message {
-            content: "Agente respondiendo...".to_string(),
-            message_type: MessageType::Message,
-        });
+        Ok(())
     }
 
     pub fn get_filtered_commands(&self) -> Vec<&'static SlashCommand> {

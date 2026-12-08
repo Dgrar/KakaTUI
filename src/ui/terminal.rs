@@ -9,19 +9,24 @@ use ratatui::{
     },
 };
 
+use tokio::sync::mpsc::UnboundedSender;
+
 use crate::{
-    app::{App, EventResult},
+    agent::{agent::spawn_agent, worker::AgentRequest},
+    app::{App, EventResult, events::drain_agent_events},
     ui::screens::chat::chat,
 };
 
 pub async fn execute_tui(app: &mut App) -> Result<()> {
     app.configure_textarea();
+    let (tx, mut rx) = spawn_agent();
+    app.agent_tx = Some(tx);
     color_eyre::install()?;
 
     let mut terminal = ratatui::init();
     execute!(stdout(), EnableMouseCapture)?;
 
-    let res = render(&mut terminal, app);
+    let res = render(&mut terminal, app, &mut rx);
 
     execute!(stdout(), DisableMouseCapture)?;
     ratatui::restore();
@@ -29,11 +34,16 @@ pub async fn execute_tui(app: &mut App) -> Result<()> {
     res
 }
 
-pub fn render(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+pub fn render(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::agent::worker::AgentEvent>,
+) -> Result<()> {
     loop {
+        drain_agent_events(app, rx);
         terminal.draw(|frame| chat(frame, app))?;
         if event::poll(Duration::from_millis(80))?
-        //&& let EventResult::Cancel = app.handle_events()?
+            && let EventResult::Cancel = app.handle_events()?
         {
             break;
         }

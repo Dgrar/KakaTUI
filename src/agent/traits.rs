@@ -3,7 +3,6 @@ use color_eyre::eyre::Result;
 use futures::channel::mpsc::UnboundedSender;
 
 use crate::app::{
-    ExamAnswer,
     exam::Question,
     types::{AgentTurnOutput, ExamContext, Veredict},
 };

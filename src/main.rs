@@ -9,6 +9,5 @@ use crate::app::App;
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut app = App::default();
-    color_eyre::install();
     execute_tui(&mut app).await
 }
