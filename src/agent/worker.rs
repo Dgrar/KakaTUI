@@ -18,6 +18,7 @@ pub enum AgentRequest {
     Shutdown,
     GenerateQuestion,
     EvaluateAnswer,
+    ResetContext,
 }
 
 pub enum AgentEvent {

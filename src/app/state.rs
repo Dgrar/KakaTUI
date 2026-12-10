@@ -205,7 +205,12 @@ impl App {
             "/models" => self.active_popup = ActivePopup::Models,
             "/help" => self.active_popup = ActivePopup::Help,
             "/mode" => self.active_popup = ActivePopup::Mode,
-            "/clear" => self.messages.clear(),
+            "/clear" => {
+                self.messages.clear();
+                if let Some(tx) = &self.agent_tx {
+                    let _ = tx.send(AgentRequest::ResetContext);
+                }
+            }
             _ => {}
         }
     }
