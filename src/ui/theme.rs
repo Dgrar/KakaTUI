@@ -17,6 +17,8 @@ pub fn get_message_style(message_type: &MessageType) -> Style {
         MessageType::Warning => Style::default().fg(Color::Yellow),
         MessageType::Error => Style::default().fg(Color::Red),
         MessageType::CommandResult => Style::default().fg(Color::DarkGray),
+        MessageType::ToolCall => Style::default().fg(Color::Cyan),
+        MessageType::ToolResult => Style::default().fg(Color::DarkGray),
     }
 }
 

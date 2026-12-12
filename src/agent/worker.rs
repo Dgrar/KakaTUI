@@ -24,6 +24,8 @@ pub enum AgentRequest {
 pub enum AgentEvent {
     Started,
     Delta(String),
+    ToolCall(String),
+    ToolOutput(String),
     Finished(AgentTurnOutput),
     QuestionReady(Question),
     VeredictReady(Veredict),

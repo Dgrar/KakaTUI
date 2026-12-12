@@ -6,7 +6,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 
 use crate::{
     agent::worker::AgentEvent,
-    app::{message::Message, status::Status},
+    app::{message::Message, status::Status, types::MissionStatus},
 };
 
 use super::{
@@ -334,6 +334,18 @@ impl App {
     fn apply_agent_event(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Started => self.status = Status::Working,
+            AgentEvent::ToolCall(label) => {
+                self.messages.push(Message {
+                    content: label,
+                    message_type: super::MessageType::ToolCall,
+                });
+            }
+            AgentEvent::ToolOutput(text) => {
+                self.messages.push(Message {
+                    content: text,
+                    message_type: super::MessageType::ToolResult,
+                });
+            }
             AgentEvent::Error(err) => {
                 self.messages.push(Message {
                     content: err,

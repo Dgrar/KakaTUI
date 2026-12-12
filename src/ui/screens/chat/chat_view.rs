@@ -27,10 +27,12 @@ pub fn render(app: &mut App, area: Rect, frame: &mut Frame) {
 
             let mut message_lines: Vec<Line<'_>> = textwrap::wrap(&message.content, content_width)
                 .into_iter()
-                .map(|wrapped_line| {
+                .enumerate()
+                .map(|(index, wrapped_line)| {
                     let padded = format!("{:<width$}", wrapped_line, width = content_width);
+                    let prefix = if index == 0 { "> " } else { "  " };
                     Line::from(vec![
-                        Span::styled("> ", Style::default().dark_gray()),
+                        Span::styled(prefix, Style::default().dark_gray()),
                         Span::raw(padded),
                     ])
                     .style(style)

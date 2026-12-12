@@ -6,6 +6,8 @@ pub enum MessageType {
     CommandResult,
     Warning,
     Error,
+    ToolCall,
+    ToolResult,
 }
 
 #[derive(Debug, Default)]

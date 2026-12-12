@@ -1,7 +1,8 @@
 use crate::{
     agent::{
         actions::run_turn::{DEFAULT_MODEL, run_turn},
-        context::ContextInfo,
+        context::{ContextInfo, build_user_content},
+        response::AgentResponse,
         tools::{read::read_file, tool::ToolArgs},
         traits::{CodingAgent, Judge},
         worker::{AgentEvent, AgentRequest},
@@ -13,6 +14,8 @@ use reqwest::Client;
 use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+const MAX_LOOP_ITERATIONS: usize = 10;
 
 pub fn spawn_agent(/*agent:A */) -> (UnboundedSender<AgentRequest>, UnboundedReceiver<AgentEvent>)
 /* where
@@ -50,49 +53,62 @@ async fn handle_request(
             context_files,
         } => {
             let _ = eval_trans.send(AgentEvent::Started);
-            context.push_user(prompt);
-            let reply = run_turn(context, client).await?; // << propaga a handle_request
-            if let Some(tool) = ToolArgs::from_tool_call(&reply).await {
-                let name = tool.name();
-                context.push_tool_call(&name, reply);
-                match tool {
-                    ToolArgs::Read {
-                        path,
-                        start_line,
-                        end_line,
-                    } => {
-                        let output = match read_file(root, path.clone(), start_line, end_line).await
-                        {
+            context.push_user(build_user_content(&prompt, &context_files));
+
+            let mut finished = false;
+            for _ in 0..MAX_LOOP_ITERATIONS {
+                let reply = run_turn(context, client).await?; // << propaga a handle_request
+                if let Some(tool) = ToolArgs::from_tool_call(&reply).await {
+                    let name = tool.name();
+                    let label = tool.label();
+                    context.push_tool_call(&name, reply);
+                    let _ = eval_trans.send(AgentEvent::ToolCall(label));
+
+                    match tool {
+                        ToolArgs::Read {
+                            path,
+                            start_line,
+                            end_line,
+                        } => match read_file(root, path.clone(), start_line, end_line).await {
                             Ok(out) => {
                                 context.push_tool_result(&name, out.for_agent.clone());
-                                out.for_agent
+
+                                let _ = eval_trans.send(AgentEvent::ToolOutput(out.for_agent));
                             }
                             Err(e) => {
                                 context.push_tool_result(&name, format!("Error: {e}"));
-                                return Err(eyre!("Error al leer: {e}"));
+                                let _ = eval_trans.send(AgentEvent::ToolOutput(format!(
+                                    "error al leer {path}: {e}"
+                                )));
                             }
-                        };
+                        },
+                        ToolArgs::Bash { cmd } => {
+                            context.push_tool_result(&name, "bash no implementado".to_string());
+                            let _ = eval_trans.send(AgentEvent::ToolOutput(format!(
+                                "bash no implementado: {cmd}"
+                            )));
+                        }
+                    }
+                } else {
+                    let response = AgentResponse::from_message(&reply)
+                        .unwrap_or_else(|| AgentResponse::incomplete(reply.clone()));
+                    context.push_agent(response.message.clone());
 
-                        let _ = eval_trans.send(AgentEvent::Finished(AgentTurnOutput {
-                            changes: vec![],
-                            reply: format!(
-                                "Output: {output}, root: {}, path: {path}",
-                                root.to_str().unwrap_or("None")
-                            ),
-                            summary: "".to_string(),
-                        }));
-                    }
-                    ToolArgs::Bash { cmd: _ } => {
-                        context.push_tool_result(name, "bash no implementado".to_string());
-                    }
+                    let _ = eval_trans.send(AgentEvent::Finished(AgentTurnOutput {
+                        changes: vec![],
+                        reply: response.message,
+                        summary: "".to_string(),
+                    }));
+
+                    finished = true;
+                    break;
                 }
-            } else {
-                context.push_agent(reply.clone());
-                let _ = eval_trans.send(AgentEvent::Finished(AgentTurnOutput {
-                    changes: vec![],
-                    reply,
-                    summary: "".to_string(),
-                }));
+            }
+
+            if !finished {
+                let _ = eval_trans.send(AgentEvent::Error(format!(
+                    "Se alcanzó el límite de {MAX_LOOP_ITERATIONS} iteraciones del bucle agéntico sin una respuesta final."
+                )));
             }
         }
         AgentRequest::ChangeModel(_m) => { /* ... */ }

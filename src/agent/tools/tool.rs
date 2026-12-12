@@ -25,6 +25,22 @@ impl ToolArgs {
         }
     }
 
+    pub fn label(&self) -> String {
+        match self {
+            ToolArgs::Read {
+                path,
+                start_line,
+                end_line,
+            } => match (start_line, end_line) {
+                (Some(start), Some(end)) => format!("read {path} (lines {start}-{end})"),
+                (Some(start), None) => format!("read {path} (from line {start})"),
+                (None, Some(end)) => format!("read {path} (up to line {end})"),
+                (None, None) => format!("read {path}"),
+            },
+            ToolArgs::Bash { cmd } => format!("bash {cmd}"),
+        }
+    }
+
     pub async fn from_tool_call(message: &str) -> Option<ToolArgs> {
         let message = message.trim();
 
