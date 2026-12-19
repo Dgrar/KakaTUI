@@ -203,6 +203,23 @@ impl App {
                     self.close_popup();
                 }
             }
+            ActivePopup::Confirmation => match (key.modifiers, key.code) {
+                (KeyModifiers::NONE, KeyCode::Esc) => self.resolve_confirmation(false),
+                (KeyModifiers::NONE, KeyCode::Up) => {
+                    self.popup_index = self.popup_index.saturating_sub(1);
+                }
+                (KeyModifiers::NONE, KeyCode::Down) => {
+                    if self.popup_index < 1 {
+                        self.popup_index += 1;
+                    }
+                }
+                (KeyModifiers::NONE, KeyCode::Enter) => {
+                    self.resolve_confirmation(self.popup_index == 0);
+                }
+                (_, KeyCode::Char('y' | 'Y')) => self.resolve_confirmation(true),
+                (_, KeyCode::Char('n' | 'N')) => self.resolve_confirmation(false),
+                _ => {}
+            },
             ActivePopup::None => {}
         }
     }
@@ -359,6 +376,12 @@ impl App {
                     message_type: super::MessageType::Message,
                 });
                 self.status = Status::Idle;
+            }
+            AgentEvent::AskConfirmation { command, responder } => {
+                self.asked_command = Some(command);
+                self.permission_responder = Some(responder);
+                self.active_popup = ActivePopup::Confirmation;
+                self.popup_index = 0;
             }
             _ => {}
         }

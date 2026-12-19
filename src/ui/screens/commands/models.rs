@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub fn render_models_window(frame: &mut Frame, app: &App) {
-    let rect = bottom_rect(50, frame.area());
+    let rect = bottom_rect(70, frame.area());
 
     let block = Block::default()
         .borders(Borders::TOP)

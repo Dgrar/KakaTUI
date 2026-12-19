@@ -6,7 +6,7 @@ use std::{
 
 use color_eyre::eyre::Result;
 use ratatui::style::Style;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{mpsc::UnboundedSender, oneshot::Sender};
 use tui_textarea::TextArea;
 
 use crate::agent::worker::AgentRequest;
@@ -39,6 +39,8 @@ pub struct App {
     pub current_grade: Option<f32>,
     pub current_dir: PathBuf,
     pub agent_tx: Option<UnboundedSender<AgentRequest>>,
+    pub asked_command: Option<String>,
+    pub permission_responder: Option<Sender<bool>>,
 }
 
 impl Default for App {
@@ -61,6 +63,8 @@ impl Default for App {
             current_grade: None,
             current_dir: env::current_dir().unwrap(),
             agent_tx: None,
+            asked_command: None,
+            permission_responder: None,
         }
     }
 }
@@ -213,6 +217,15 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    pub fn resolve_confirmation(&mut self, accept: bool) {
+        if let Some(responder) = self.permission_responder.take() {
+            let _ = responder.send(accept);
+        }
+        self.asked_command = None;
+        self.active_popup = ActivePopup::None;
+        self.popup_index = 0;
     }
 
     pub fn is_exam_active(&self) -> bool {

@@ -8,8 +8,10 @@ pub enum ToolArgs {
         start_line: Option<usize>,
         end_line: Option<usize>,
     },
-    Bash {
+    Shell {
         cmd: String,
+        args: Vec<String>,
+        timeout_secs: Option<u64>,
     },
 }
 
@@ -21,7 +23,11 @@ impl ToolArgs {
                 start_line: _,
                 end_line: _,
             } => "read".to_string(),
-            ToolArgs::Bash { cmd: _ } => "bash".to_string(),
+            ToolArgs::Shell {
+                cmd: _,
+                args: _,
+                timeout_secs: _,
+            } => "shell".to_string(),
         }
     }
 
@@ -37,7 +43,11 @@ impl ToolArgs {
                 (None, Some(end)) => format!("read {path} (up to line {end})"),
                 (None, None) => format!("read {path}"),
             },
-            ToolArgs::Bash { cmd } => format!("bash {cmd}"),
+            ToolArgs::Shell {
+                cmd,
+                args,
+                timeout_secs: _,
+            } => format!("bash {cmd} args {:?}", args),
         }
     }
 
@@ -64,6 +74,7 @@ impl ToolArgs {
         from_str::<ToolArgs>(&unfenced[start..=end]).ok()
     }
 }
+
 #[derive(Serialize, Debug)]
 pub struct ToolOutput {
     pub for_agent: String,
@@ -106,7 +117,7 @@ mod tests {
         let parsed = ToolArgs::from_tool_call(msg_md_json).await;
         assert!(matches!(
             parsed,
-            Some(ToolArgs::Bash { ref cmd }) if cmd == "cargo test"
+            Some(ToolArgs::Shell { ref cmd, ref args, ref timeout_secs }) if cmd == "cargo test"
         ));
 
         // 4. Envuelto en bloque markdown normal
@@ -114,7 +125,7 @@ mod tests {
         let parsed = ToolArgs::from_tool_call(msg_md_plain).await;
         assert!(matches!(
             parsed,
-            Some(ToolArgs::Bash { ref cmd }) if cmd == "ls -la"
+            Some(ToolArgs::Shell { ref cmd, ref args, ref timeout_secs }) if cmd == "ls -la"
         ));
 
         // 5. JSON incrustado dentro de texto normal
@@ -122,7 +133,7 @@ mod tests {
         let parsed = ToolArgs::from_tool_call(msg_chatty).await;
         assert!(matches!(
             parsed,
-            Some(ToolArgs::Bash { ref cmd }) if cmd == "git status"
+            Some(ToolArgs::Shell { ref cmd, ref args, ref timeout_secs }) if cmd == "git status"
         ));
 
         // Entradas inválidas -> None

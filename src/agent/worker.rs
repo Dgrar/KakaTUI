@@ -1,4 +1,7 @@
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::{
+    mpsc::{UnboundedReceiver, UnboundedSender},
+    oneshot,
+};
 
 use crate::{
     agent::traits::{CodingAgent, Judge},
@@ -23,6 +26,10 @@ pub enum AgentRequest {
 
 pub enum AgentEvent {
     Started,
+    AskConfirmation {
+        command: String,
+        responder: oneshot::Sender<bool>,
+    },
     Delta(String),
     ToolCall(String),
     ToolOutput(String),

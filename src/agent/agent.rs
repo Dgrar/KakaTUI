@@ -3,7 +3,11 @@ use crate::{
         actions::run_turn::{DEFAULT_MODEL, run_turn},
         context::{ContextInfo, build_user_content},
         response::AgentResponse,
-        tools::{read::read_file, tool::ToolArgs},
+        tools::{
+            read::read_file,
+            shell::{execute_command, is_auto_approved},
+            tool::ToolArgs,
+        },
         traits::{CodingAgent, Judge},
         worker::{AgentEvent, AgentRequest},
     },
@@ -14,6 +18,7 @@ use reqwest::Client;
 use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
 
 const MAX_LOOP_ITERATIONS: usize = 10;
 
@@ -73,7 +78,7 @@ async fn handle_request(
                             Ok(out) => {
                                 context.push_tool_result(&name, out.for_agent.clone());
 
-                                let _ = eval_trans.send(AgentEvent::ToolOutput(out.for_agent));
+                                let _ = eval_trans.send(AgentEvent::ToolOutput(out.for_tui));
                             }
                             Err(e) => {
                                 context.push_tool_result(&name, format!("Error: {e}"));
@@ -82,11 +87,67 @@ async fn handle_request(
                                 )));
                             }
                         },
-                        ToolArgs::Bash { cmd } => {
-                            context.push_tool_result(&name, "bash no implementado".to_string());
-                            let _ = eval_trans.send(AgentEvent::ToolOutput(format!(
-                                "bash no implementado: {cmd}"
-                            )));
+                        ToolArgs::Shell {
+                            cmd,
+                            args,
+                            timeout_secs,
+                        } => {
+                            let formated_command = format!("{} {}", cmd, args.join(" "));
+
+                            if is_auto_approved(&cmd, &args) {
+                                match execute_command(cmd, &args, timeout_secs).await {
+                                    Ok(out) => {
+                                        context.push_tool_result(&name, out.for_agent.clone());
+                                        let _ =
+                                            eval_trans.send(AgentEvent::ToolOutput(out.for_tui));
+                                    }
+                                    Err(e) => {
+                                        context.push_tool_result(&name, format!("Error {e}"));
+
+                                        let _ = eval_trans.send(AgentEvent::Error(format!(
+                                            "Error al ejecutar el comando {formated_command} : {e}"
+                                        )));
+                                    }
+                                }
+                            } else {
+                                let (tx, rx) = oneshot::channel::<bool>();
+
+                                let _ = eval_trans.send(AgentEvent::AskConfirmation {
+                                    command: formated_command.clone(),
+                                    responder: tx,
+                                });
+
+                                match rx.await {
+                                    Ok(true) => {
+                                        match execute_command(cmd, &args, timeout_secs).await {
+                                            Ok(out) => {
+                                                context
+                                                    .push_tool_result(&name, out.for_agent.clone());
+                                                let _ = eval_trans
+                                                    .send(AgentEvent::ToolOutput(out.for_tui));
+                                            }
+                                            Err(e) => {
+                                                context
+                                                    .push_tool_result(&name, format!("Error {e}"));
+
+                                                let _ = eval_trans.send(AgentEvent::Error(format!(
+                                            "Error al ejecutar el comando {formated_command} : {e}"
+                                        )));
+                                            }
+                                        }
+                                    }
+                                    Ok(false) | Err(_) => {
+                                        context.messages.push(
+                                            super::context::ChatMessage::ToolResult {
+                                                name,
+                                                content: "The user has not allowed the command"
+                                                    .to_string(),
+                                            },
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
