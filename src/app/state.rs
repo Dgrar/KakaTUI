@@ -18,7 +18,11 @@ use super::{
     mode::Mode,
     popup::ActivePopup,
     status::Status,
+    types::AgentTurnOutput,
+    wrap::WrappedMessage,
 };
+
+const REASONING_CHARS_PER_TICK: usize = 12;
 
 #[derive(Debug)]
 pub struct App {
@@ -41,6 +45,10 @@ pub struct App {
     pub agent_tx: Option<UnboundedSender<AgentRequest>>,
     pub asked_command: Option<String>,
     pub permission_responder: Option<Sender<bool>>,
+    pub reasoning_pending: String,
+    pub pending_finish: Option<AgentTurnOutput>,
+    pub wrapped_messages: Vec<WrappedMessage>,
+    pub thinking_shown: bool,
 }
 
 impl Default for App {
@@ -65,6 +73,10 @@ impl Default for App {
             agent_tx: None,
             asked_command: None,
             permission_responder: None,
+            reasoning_pending: String::new(),
+            pending_finish: None,
+            wrapped_messages: Vec::new(),
+            thinking_shown: true,
         }
     }
 }
@@ -211,11 +223,84 @@ impl App {
             "/mode" => self.active_popup = ActivePopup::Mode,
             "/clear" => {
                 self.messages.clear();
+                self.wrapped_messages.clear();
                 if let Some(tx) = &self.agent_tx {
                     let _ = tx.send(AgentRequest::ResetContext);
                 }
             }
+            "/thinking" => self.thinking_shown = !self.thinking_shown,
             _ => {}
+        }
+    }
+
+    pub fn buffer_reasoning(&mut self, text: impl Into<String>) {
+        self.reasoning_pending.push_str(&text.into());
+    }
+
+    pub fn flush_reasoning(&mut self) {
+        if self.reasoning_pending.is_empty() {
+            return;
+        }
+
+        let pending = std::mem::take(&mut self.reasoning_pending);
+        self.append_reasoning(&pending);
+    }
+
+    fn append_reasoning(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+
+        if let Some(last) = self.messages.last_mut()
+            && last.message_type == MessageType::Reasoning
+        {
+            last.content.push_str(text);
+        } else {
+            self.messages.push(Message {
+                content: text.to_string(),
+                message_type: MessageType::Reasoning,
+            });
+        }
+    }
+
+    pub fn flush_pending_finish(&mut self) {
+        if let Some(output) = self.pending_finish.take() {
+            self.messages.push(Message {
+                content: output.reply,
+                message_type: MessageType::Message,
+            });
+            self.status = Status::Idle;
+        }
+    }
+
+    pub fn tick_reasoning(&mut self) {
+        if !self.reasoning_pending.is_empty() {
+            let take_chars =
+                (self.reasoning_pending.len() / 40).clamp(REASONING_CHARS_PER_TICK, 64);
+            let take = self
+                .reasoning_pending
+                .char_indices()
+                .nth(take_chars)
+                .map(|(index, _)| index)
+                .unwrap_or(self.reasoning_pending.len());
+            let chunk: String = self.reasoning_pending.drain(..take).collect();
+            self.append_reasoning(&chunk);
+        }
+
+        if self.reasoning_pending.is_empty() {
+            self.flush_pending_finish();
+        }
+    }
+
+    pub fn finish_turn(&mut self, output: AgentTurnOutput) {
+        if self.reasoning_pending.is_empty() {
+            self.messages.push(Message {
+                content: output.reply,
+                message_type: MessageType::Message,
+            });
+            self.status = Status::Idle;
+        } else {
+            self.pending_finish = Some(output);
         }
     }
 
@@ -242,5 +327,40 @@ impl App {
 
     pub fn close_exam(&mut self) {
         self.status = Status::Idle;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reveals_reasoning_gradually_and_finishes_after_drain() {
+        let mut app = App::default();
+        app.status = Status::Working;
+        app.buffer_reasoning("abcdefghijklmnopqrstuvwxyz");
+        app.tick_reasoning();
+
+        let first = &app.messages.last().unwrap().content;
+        assert!(first.len() < 26);
+        assert_eq!(
+            app.messages.last().unwrap().message_type,
+            MessageType::Reasoning
+        );
+
+        app.finish_turn(AgentTurnOutput {
+            reply: "respuesta".to_string(),
+            changes: vec![],
+            summary: String::new(),
+        });
+        assert!(app.pending_finish.is_some());
+        assert_eq!(app.status, Status::Working);
+
+        for _ in 0..10 {
+            app.tick_reasoning();
+        }
+
+        assert_eq!(app.messages.last().unwrap().content, "respuesta");
+        assert_eq!(app.status, Status::Idle);
     }
 }

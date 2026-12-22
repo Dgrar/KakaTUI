@@ -1,4 +1,4 @@
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::{MessageType, Mode};
 
@@ -19,6 +19,9 @@ pub fn get_message_style(message_type: &MessageType) -> Style {
         MessageType::CommandResult => Style::default().fg(Color::DarkGray),
         MessageType::ToolCall => Style::default().fg(Color::Cyan),
         MessageType::ToolResult => Style::default().fg(Color::DarkGray),
+        MessageType::Reasoning => Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::ITALIC),
     }
 }
 

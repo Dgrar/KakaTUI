@@ -350,33 +350,35 @@ impl App {
     }
     fn apply_agent_event(&mut self, event: AgentEvent) {
         match event {
-            AgentEvent::Started => self.status = Status::Working,
+            AgentEvent::Started => {
+                self.flush_reasoning();
+                self.flush_pending_finish();
+                self.status = Status::Working;
+            }
+            AgentEvent::ReasoningDelta(text) => self.buffer_reasoning(text),
             AgentEvent::ToolCall(label) => {
+                self.flush_reasoning();
                 self.messages.push(Message {
                     content: label,
                     message_type: super::MessageType::ToolCall,
                 });
             }
             AgentEvent::ToolOutput(text) => {
+                self.flush_reasoning();
                 self.messages.push(Message {
                     content: text,
                     message_type: super::MessageType::ToolResult,
                 });
             }
             AgentEvent::Error(err) => {
+                self.flush_reasoning();
                 self.messages.push(Message {
                     content: err,
                     message_type: super::MessageType::Error,
                 });
                 self.status = Status::Idle;
             }
-            AgentEvent::Finished(output) => {
-                self.messages.push(Message {
-                    content: output.reply,
-                    message_type: super::MessageType::Message,
-                });
-                self.status = Status::Idle;
-            }
+            AgentEvent::Finished(output) => self.finish_turn(output),
             AgentEvent::AskConfirmation { command, responder } => {
                 self.asked_command = Some(command);
                 self.permission_responder = Some(responder);

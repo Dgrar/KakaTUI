@@ -20,6 +20,10 @@ pub const COMMANDS: &[SlashCommand] = &[
         name: "/help",
         description: "Mostrar ayuda y atajos",
     },
+    SlashCommand {
+        name: "/thinking",
+        description: "Permite mostrar el proceso de pensamiento del modelo",
+    },
 ];
 
 pub const MODELS: [&str; 4] = [

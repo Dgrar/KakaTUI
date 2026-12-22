@@ -8,6 +8,7 @@ pub enum MessageType {
     Error,
     ToolCall,
     ToolResult,
+    Reasoning,
 }
 
 #[derive(Debug, Default)]

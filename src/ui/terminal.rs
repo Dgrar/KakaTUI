@@ -41,12 +41,21 @@ pub fn render(
 ) -> Result<()> {
     loop {
         drain_agent_events(app, rx);
+        app.tick_reasoning();
         terminal.draw(|frame| chat(frame, app))?;
-        if event::poll(Duration::from_millis(80))?
-            && let EventResult::Cancel = app.handle_events()?
-        {
-            break;
+        if event::poll(Duration::from_millis(80))? {
+            let mut processed = 0;
+
+            loop {
+                if let EventResult::Cancel = app.handle_events()? {
+                    return Ok(());
+                }
+
+                processed += 1;
+                if processed >= 64 || !event::poll(Duration::ZERO)? {
+                    break;
+                }
+            }
         }
     }
-    Ok(())
 }

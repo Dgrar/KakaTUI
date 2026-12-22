@@ -9,6 +9,7 @@ pub mod session;
 pub mod state;
 pub mod status;
 pub mod types;
+pub mod wrap;
 
 pub use command::MODELS;
 pub use events::EventResult;

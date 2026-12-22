@@ -62,7 +62,7 @@ async fn handle_request(
 
             let mut finished = false;
             for _ in 0..MAX_LOOP_ITERATIONS {
-                let reply = run_turn(context, client).await?; // << propaga a handle_request
+                let reply = run_turn(context, client, eval_trans).await?; // << propaga a handle_request
                 if let Some(tool) = ToolArgs::from_tool_call(&reply).await {
                     let name = tool.name();
                     let label = tool.label();

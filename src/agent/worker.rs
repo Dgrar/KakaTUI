@@ -30,6 +30,7 @@ pub enum AgentEvent {
         command: String,
         responder: oneshot::Sender<bool>,
     },
+    ReasoningDelta(String),
     Delta(String),
     ToolCall(String),
     ToolOutput(String),
