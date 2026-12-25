@@ -14,6 +14,7 @@ use crate::agent::worker::AgentRequest;
 use super::{
     command::{COMMANDS, MODELS, SlashCommand},
     exam::{ExamAnswer, Question, QuestionType},
+    mention_file::{MentionState, complete_entry, filter_correct, find_mention_token},
     message::{Message, MessageType},
     mode::Mode,
     popup::ActivePopup,
@@ -49,6 +50,7 @@ pub struct App {
     pub pending_finish: Option<AgentTurnOutput>,
     pub wrapped_messages: Vec<WrappedMessage>,
     pub thinking_shown: bool,
+    pub mention: Option<MentionState>,
 }
 
 impl Default for App {
@@ -77,6 +79,7 @@ impl Default for App {
             pending_finish: None,
             wrapped_messages: Vec::new(),
             thinking_shown: true,
+            mention: None,
         }
     }
 }
@@ -168,7 +171,74 @@ impl App {
 
     pub fn reset_input(&mut self) {
         self.text_area = TextArea::default();
+        self.mention = None;
         self.configure_textarea();
+    }
+
+    pub fn refresh_mentions(&mut self) {
+        self.mention = None;
+
+        if self.mode == Mode::Shell
+            || self.active_popup != ActivePopup::None
+            || self.is_exam_active()
+        {
+            return;
+        }
+
+        let (row, cursor_col) = self.text_area.cursor();
+        let Some(line) = self.text_area.lines().get(row) else {
+            return;
+        };
+        let Some(token) = find_mention_token(line, cursor_col) else {
+            return;
+        };
+        let Ok(entries) = filter_correct(&self.current_dir, &token.query) else {
+            return;
+        };
+        if entries.is_empty() {
+            return;
+        }
+
+        self.mention = Some(MentionState {
+            start_col: token.start_col,
+            query: token.query,
+            entries,
+            index: 0,
+        });
+    }
+
+    pub fn move_mention(&mut self, delta: isize) {
+        let Some(mention) = &mut self.mention else {
+            return;
+        };
+        if mention.entries.is_empty() {
+            return;
+        }
+
+        if delta < 0 {
+            mention.index = mention.index.saturating_sub(1);
+        } else {
+            mention.index = (mention.index + 1).min(mention.entries.len() - 1);
+        }
+    }
+
+    pub fn accept_mention(&mut self) -> bool {
+        let Some(state) = self.mention.take() else {
+            return false;
+        };
+        let Some(entry) = state.entries.get(state.index) else {
+            return false;
+        };
+
+        let is_dir = complete_entry(&mut self.text_area, state.start_col, entry);
+        if is_dir {
+            self.refresh_mentions();
+        }
+        true
+    }
+
+    pub fn dismiss_mentions(&mut self) {
+        self.mention = None;
     }
 
     pub(crate) fn send_message(&mut self) -> Result<()> {
@@ -183,17 +253,20 @@ impl App {
         });
 
         self.reset_input();
-
+        let context_files = self.extract_context_files();
         if let Some(tx) = &mut self.agent_tx {
             let _ = tx.send(AgentRequest::RunTurn {
                 prompt,
-                context_files: vec![],
+                context_files,
             });
         }
 
         self.auto_scroll = true;
-
         Ok(())
+    }
+
+    fn extract_context_files(&self) -> Vec<String> {
+        vec![]
     }
 
     pub fn get_filtered_commands(&self) -> Vec<&'static SlashCommand> {

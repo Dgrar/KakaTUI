@@ -2,6 +2,7 @@ pub mod command;
 pub mod events;
 pub mod exam;
 pub mod lock;
+pub mod mention_file;
 pub mod message;
 pub mod mode;
 pub mod popup;

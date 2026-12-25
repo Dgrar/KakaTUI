@@ -6,7 +6,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, error::TryRecvError};
 
 use crate::{
     agent::worker::AgentEvent,
-    app::{message::Message, status::Status, types::MissionStatus},
+    app::{message::Message, status::Status},
 };
 
 use super::{
@@ -55,7 +55,11 @@ impl App {
         }
 
         if self.is_exam_active() {
-            self.handle_exam_key(key);
+            self.handle_exam_key(key)?;
+            return Ok(EventResult::Continue);
+        }
+
+        if self.mention.is_some() && self.handle_mention_key(key) {
             return Ok(EventResult::Continue);
         }
 
@@ -84,6 +88,12 @@ impl App {
             (KeyModifiers::SHIFT, KeyCode::Enter) | (KeyModifiers::ALT, KeyCode::Enter) => {
                 self.text_area.insert_newline();
             }
+            (modifiers, KeyCode::Char(c))
+                if modifiers.contains(KeyModifiers::CONTROL)
+                    && modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.text_area.insert_char(c);
+            }
             (_, KeyCode::Char('!'))
                 if self
                     .text_area
@@ -99,7 +109,31 @@ impl App {
             }
         }
 
+        self.refresh_mentions();
+
         Ok(EventResult::Continue)
+    }
+
+    fn handle_mention_key(&mut self, key: KeyEvent) -> bool {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Esc) => {
+                self.dismiss_mentions();
+                true
+            }
+            (KeyModifiers::NONE, KeyCode::Up) => {
+                self.move_mention(-1);
+                true
+            }
+            (KeyModifiers::NONE, KeyCode::Down) => {
+                self.move_mention(1);
+                true
+            }
+            (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::NONE, KeyCode::Enter) => {
+                self.accept_mention();
+                true
+            }
+            _ => false,
+        }
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
@@ -384,6 +418,7 @@ impl App {
                 self.permission_responder = Some(responder);
                 self.active_popup = ActivePopup::Confirmation;
                 self.popup_index = 0;
+                self.mention = None;
             }
             _ => {}
         }

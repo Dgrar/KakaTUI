@@ -13,6 +13,10 @@ pub enum ToolArgs {
         args: Vec<String>,
         timeout_secs: Option<u64>,
     },
+    Write {
+        path: String,
+        content: String,
+    },
 }
 
 impl ToolArgs {
@@ -28,6 +32,10 @@ impl ToolArgs {
                 args: _,
                 timeout_secs: _,
             } => "shell".to_string(),
+            ToolArgs::Write {
+                path: _,
+                content: _,
+            } => "write".to_string(),
         }
     }
 
@@ -48,6 +56,7 @@ impl ToolArgs {
                 args,
                 timeout_secs: _,
             } => format!("bash {cmd} args {:?}", args),
+            ToolArgs::Write { path, content } => format!("Write {path}"),
         }
     }
 

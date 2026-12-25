@@ -8,7 +8,9 @@ use ratatui::{
 
 use crate::{
     app::{App, Mode},
-    ui::components::command_popup::render_command_popup,
+    ui::components::{
+        command_popup::render_command_popup, mention_popup::render_mention_popup,
+    },
 };
 
 pub fn render(app: &mut App, area: Rect, frame: &mut Frame) {
@@ -51,4 +53,5 @@ pub fn render(app: &mut App, area: Rect, frame: &mut Frame) {
     app.text_area.set_block(Block::default());
     frame.render_widget(&app.text_area, text_area_rect);
     render_command_popup(app, area, frame);
+    render_mention_popup(app, area, frame);
 }

@@ -7,6 +7,7 @@ use crate::{
             read::read_file,
             shell::{execute_command, is_auto_approved},
             tool::ToolArgs,
+            write::write_file,
         },
         traits::{CodingAgent, Judge},
         worker::{AgentEvent, AgentRequest},
@@ -146,6 +147,20 @@ async fn handle_request(
                                         );
                                         continue;
                                     }
+                                }
+                            }
+                        }
+                        ToolArgs::Write { path, content } => {
+                            match write_file(root, path.clone(), content).await {
+                                Ok(out) => {
+                                    context.push_tool_result(&name, out.for_agent.clone());
+                                    let _ = eval_trans.send(AgentEvent::ToolOutput(out.for_agent));
+                                }
+                                Err(e) => {
+                                    context.push_tool_result(&name, format!("Error {e}"));
+                                    let _ = eval_trans.send(AgentEvent::Error(format!(
+                                        "Error al escribir {path}: {e}"
+                                    )));
                                 }
                             }
                         }
