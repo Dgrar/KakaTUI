@@ -97,6 +97,57 @@ pub fn filter_correct(root: &Path, query: &str) -> Result<Vec<MentionEntry>> {
     Ok(filtered)
 }
 
+pub fn mention_range_before_cursor(line: &str, cursor_col: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+
+    if cursor_col == 0 || cursor_col > chars.len() {
+        return None;
+    }
+
+    let mut token_end = cursor_col;
+    let mut delete_end = cursor_col;
+    if chars[cursor_col - 1].is_whitespace() {
+        token_end = cursor_col - 1;
+        if token_end == 0 || chars[token_end - 1].is_whitespace() {
+            return None;
+        }
+    }
+
+    if chars
+        .get(token_end)
+        .is_some_and(|c| !c.is_whitespace())
+    {
+        return None;
+    }
+
+    let mut start = token_end;
+    while start > 0 && !chars[start - 1].is_whitespace() {
+        start -= 1;
+    }
+
+    if chars.get(start) != Some(&'@') {
+        return None;
+    }
+
+    Some((start, delete_end))
+}
+
+pub fn delete_mention_before_cursor(text_area: &mut TextArea<'static>) -> bool {
+    let (row, cursor_col) = text_area.cursor();
+    let Some(line) = text_area.lines().get(row) else {
+        return false;
+    };
+    let Some((start, delete_end)) = mention_range_before_cursor(line, cursor_col) else {
+        return false;
+    };
+
+    for _ in start..delete_end {
+        text_area.delete_char();
+    }
+
+    true
+}
+
 pub fn complete_entry(
     text_area: &mut TextArea<'static>,
     start_col: usize,
@@ -163,6 +214,36 @@ mod tests {
         assert!(!matches_query("src/app/state.rs", "src/"));
         assert!(matches_query("src/app/state.rs", "state"));
         assert!(matches_query("src/app/state.rs", "app/st"));
+    }
+
+    #[test]
+    fn finds_mention_range_before_cursor() {
+        assert_eq!(
+            mention_range_before_cursor("mira @src/main.rs", 17),
+            Some((5, 17))
+        );
+        assert_eq!(
+            mention_range_before_cursor("mira @src/main.rs ", 18),
+            Some((5, 18))
+        );
+        assert_eq!(mention_range_before_cursor("mira @src/main.rs", 8), None);
+        assert_eq!(mention_range_before_cursor("correo@dominio.com", 18), None);
+        assert_eq!(mention_range_before_cursor("mira @src/main.rs  ", 19), None);
+    }
+
+    #[test]
+    fn deletes_mention_as_one_character() {
+        let mut text_area = TextArea::default();
+        text_area.insert_str("mira @src/main.rs");
+        assert!(delete_mention_before_cursor(&mut text_area));
+        assert_eq!(text_area.lines()[0], "mira ");
+        assert_eq!(text_area.cursor(), (0, 5));
+
+        let mut text_area = TextArea::default();
+        text_area.insert_str("mira @src/main.rs ");
+        assert!(delete_mention_before_cursor(&mut text_area));
+        assert_eq!(text_area.lines()[0], "mira ");
+        assert_eq!(text_area.cursor(), (0, 5));
     }
 
     #[test]

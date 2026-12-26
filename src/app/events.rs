@@ -12,6 +12,7 @@ use crate::{
 use super::{
     command::{MODELS, SlashCommand},
     exam::{ExamAnswer, QuestionType},
+    mention_file::delete_mention_before_cursor,
     mode::Mode,
     popup::ActivePopup,
     state::App,
@@ -40,6 +41,13 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Result<EventResult> {
+        let is_exit_key = key.code == KeyCode::Esc
+            || (matches!(key.code, KeyCode::Char('c' | 'C'))
+                && key.modifiers.contains(KeyModifiers::CONTROL));
+        if !is_exit_key {
+            self.reset_exit_armed();
+        }
+
         let filtered = self.get_filtered_commands();
 
         if !filtered.is_empty() {
@@ -64,7 +72,12 @@ impl App {
         }
 
         match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) => return Ok(EventResult::Cancel),
+            (KeyModifiers::NONE, KeyCode::Esc) => {
+                if self.request_exit() {
+                    return Ok(EventResult::Cancel);
+                }
+                return Ok(EventResult::Continue);
+            }
             (_, KeyCode::Tab) => {
                 self.mode = self.mode.change_to_next();
                 self.configure_textarea();
@@ -87,6 +100,27 @@ impl App {
             },
             (KeyModifiers::SHIFT, KeyCode::Enter) | (KeyModifiers::ALT, KeyCode::Enter) => {
                 self.text_area.insert_newline();
+            }
+            (modifiers, KeyCode::Backspace)
+                if !modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if !delete_mention_before_cursor(&mut self.text_area) {
+                    self.text_area.input(key);
+                }
+            }
+            (modifiers, KeyCode::Char('c' | 'C'))
+                if modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                if self.status == Status::Working {
+                    if let Some(ref tx) = self.turn_cancell_tx {
+                        let _ = tx.send(true);
+                    }
+                    self.reset_exit_armed();
+                } else if self.request_exit() {
+                    return Ok(EventResult::Cancel);
+                } else {
+                    return Ok(EventResult::Continue);
+                }
             }
             (modifiers, KeyCode::Char(c))
                 if modifiers.contains(KeyModifiers::CONTROL)
@@ -419,6 +453,18 @@ impl App {
                 self.active_popup = ActivePopup::Confirmation;
                 self.popup_index = 0;
                 self.mention = None;
+            }
+            AgentEvent::Cancelled => {
+                self.flush_reasoning();
+                self.pending_finish = None;
+                self.permission_responder = None;
+                self.active_popup = ActivePopup::None;
+                self.status = Status::Idle;
+                self.turn_cancell_tx = None;
+                self.messages.push(Message {
+                    content: "Turno cancelado".to_string(),
+                    message_type: super::MessageType::Warning,
+                });
             }
             _ => {}
         }

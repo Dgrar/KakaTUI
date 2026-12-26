@@ -18,8 +18,11 @@ use color_eyre::{Result, eyre::eyre};
 use reqwest::Client;
 use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
+use tokio::sync::{
+    mpsc::{self, UnboundedReceiver, UnboundedSender},
+    watch,
+};
 
 const MAX_LOOP_ITERATIONS: usize = 10;
 
@@ -57,19 +60,32 @@ async fn handle_request(
         AgentRequest::RunTurn {
             prompt,
             context_files,
+            mut cancel_rx,
         } => {
             let _ = eval_trans.send(AgentEvent::Started);
             context.push_user(build_user_content(&prompt, &context_files));
-
             let mut finished = false;
-            for _ in 0..MAX_LOOP_ITERATIONS {
-                let reply = run_turn(context, client, eval_trans).await?; // << propaga a handle_request
+            let mut cancelled = false;
+            let mut pending_tool: Option<String> = None;
+
+            'turn: for _ in 0..MAX_LOOP_ITERATIONS {
+                if *cancel_rx.borrow() {
+                    cancelled = true;
+                    break;
+                }
+
+                let reply = tokio::select! {
+                    biased;
+                    _ = wait_for_cancel(&mut cancel_rx) => { cancelled = true; break 'turn; }
+                    r = run_turn(context, client, eval_trans) => r?,
+                };
+
                 if let Some(tool) = ToolArgs::from_tool_call(&reply).await {
                     let name = tool.name();
                     let label = tool.label();
                     context.push_tool_call(&name, reply);
                     let _ = eval_trans.send(AgentEvent::ToolCall(label));
-
+                    pending_tool = Some(name.clone());
                     match tool {
                         ToolArgs::Read {
                             path,
@@ -96,7 +112,7 @@ async fn handle_request(
                             let formated_command = format!("{} {}", cmd, args.join(" "));
 
                             if is_auto_approved(&cmd, &args) {
-                                match execute_command(cmd, &args, timeout_secs).await {
+                                tokio::select! {biased; _=wait_for_cancel(&mut cancel_rx) => {cancelled=true; break 'turn} out =execute_command(cmd, &args, timeout_secs) => {match out{
                                     Ok(out) => {
                                         context.push_tool_result(&name, out.for_agent.clone());
                                         let _ =
@@ -109,7 +125,7 @@ async fn handle_request(
                                             "Error al ejecutar el comando {formated_command} : {e}"
                                         )));
                                     }
-                                }
+                                }}}
                             } else {
                                 let (tx, rx) = oneshot::channel::<bool>();
 
@@ -120,22 +136,20 @@ async fn handle_request(
 
                                 match rx.await {
                                     Ok(true) => {
-                                        match execute_command(cmd, &args, timeout_secs).await {
+                                        tokio::select! {biased; _=wait_for_cancel(&mut cancel_rx) => {cancelled=true; break 'turn} out =execute_command(cmd, &args, timeout_secs) => {match out{
                                             Ok(out) => {
-                                                context
-                                                    .push_tool_result(&name, out.for_agent.clone());
-                                                let _ = eval_trans
-                                                    .send(AgentEvent::ToolOutput(out.for_tui));
+                                                context.push_tool_result(&name, out.for_agent.clone());
+                                                let _ =
+                                                    eval_trans.send(AgentEvent::ToolOutput(out.for_tui));
                                             }
                                             Err(e) => {
-                                                context
-                                                    .push_tool_result(&name, format!("Error {e}"));
+                                                context.push_tool_result(&name, format!("Error {e}"));
 
                                                 let _ = eval_trans.send(AgentEvent::Error(format!(
-                                            "Error al ejecutar el comando {formated_command} : {e}"
-                                        )));
+                                                    "Error al ejecutar el comando {formated_command} : {e}"
+                                                )));
                                             }
-                                        }
+                                        }}}
                                     }
                                     Ok(false) | Err(_) => {
                                         context.messages.push(
@@ -181,7 +195,12 @@ async fn handle_request(
                 }
             }
 
-            if !finished {
+            if cancelled {
+                if let Some(name) = pending_tool {
+                    context.push_tool_result(&name, "Cancelled by user");
+                }
+                let _ = eval_trans.send(AgentEvent::Cancelled);
+            } else if !finished {
                 let _ = eval_trans.send(AgentEvent::Error(format!(
                     "Se alcanzó el límite de {MAX_LOOP_ITERATIONS} iteraciones del bucle agéntico sin una respuesta final."
                 )));
@@ -192,4 +211,15 @@ async fn handle_request(
         _ => {}
     }
     Ok(())
+}
+
+async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *cancel_rx.borrow() {
+            return;
+        }
+        if cancel_rx.changed().await.is_err() {
+            return;
+        }
+    }
 }

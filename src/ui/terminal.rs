@@ -1,4 +1,11 @@
-use std::{io::stdout, time::Duration};
+use std::{
+    io::stdout,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use color_eyre::Result;
 use ratatui::{
@@ -13,7 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     agent::{agent::spawn_agent, worker::AgentRequest},
-    app::{App, EventResult, events::drain_agent_events},
+    app::{App, EventResult, events::drain_agent_events, status::Status},
     ui::screens::chat::chat,
 };
 
@@ -26,7 +33,18 @@ pub async fn execute_tui(app: &mut App) -> Result<()> {
     let mut terminal = ratatui::init();
     execute!(stdout(), EnableMouseCapture)?;
 
-    let res = render(&mut terminal, app, &mut rx);
+    let ctrl_c = Arc::new(AtomicBool::new(false));
+    let ctrl_c_signal = Arc::clone(&ctrl_c);
+    tokio::spawn(async move {
+        loop {
+            match tokio::signal::ctrl_c().await {
+                Ok(()) => ctrl_c_signal.store(true, Ordering::SeqCst),
+                Err(_) => break,
+            }
+        }
+    });
+
+    let res = render(&mut terminal, app, &mut rx, &ctrl_c);
 
     execute!(stdout(), DisableMouseCapture)?;
     ratatui::restore();
@@ -38,9 +56,22 @@ pub fn render(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::agent::worker::AgentEvent>,
+    ctrl_c: &Arc<AtomicBool>,
 ) -> Result<()> {
     loop {
         drain_agent_events(app, rx);
+
+        if ctrl_c.swap(false, Ordering::SeqCst) {
+            if app.status == Status::Working {
+                if let Some(tx) = &app.turn_cancell_tx {
+                    let _ = tx.send(true);
+                }
+                app.reset_exit_armed();
+            } else if app.request_exit_from_signal() {
+                return Ok(());
+            }
+        }
+
         app.tick_reasoning();
         terminal.draw(|frame| chat(frame, app))?;
         if event::poll(Duration::from_millis(80))? {

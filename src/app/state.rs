@@ -5,8 +5,8 @@ use std::{
 };
 
 use color_eyre::eyre::Result;
-use ratatui::style::Style;
-use tokio::sync::{mpsc::UnboundedSender, oneshot::Sender};
+use ratatui::style::{Color, Modifier, Style};
+use tokio::sync::{mpsc::UnboundedSender, oneshot::Sender, watch};
 use tui_textarea::TextArea;
 
 use crate::agent::worker::AgentRequest;
@@ -24,6 +24,7 @@ use super::{
 };
 
 const REASONING_CHARS_PER_TICK: usize = 12;
+const EXIT_CONFIRM_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct App {
@@ -51,6 +52,9 @@ pub struct App {
     pub wrapped_messages: Vec<WrappedMessage>,
     pub thinking_shown: bool,
     pub mention: Option<MentionState>,
+    pub turn_cancell_tx: Option<watch::Sender<bool>>,
+    pub exit_time: Option<Instant>,
+    last_exit_press: Option<(Instant, bool)>,
 }
 
 impl Default for App {
@@ -80,6 +84,9 @@ impl Default for App {
             wrapped_messages: Vec::new(),
             thinking_shown: true,
             mention: None,
+            turn_cancell_tx: None,
+            exit_time: None,
+            last_exit_press: None,
         }
     }
 }
@@ -167,12 +174,69 @@ impl App {
             Mode::Shell => "Write your command",
         });
         self.text_area.set_cursor_line_style(Style::default());
+
+        match self.mode {
+            Mode::Build | Mode::Plan => {
+                let _ = self.text_area.set_search_pattern(r"(?:^|\s)@\S*");
+                self.text_area.set_search_style(
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+            Mode::Shell => {
+                let _ = self.text_area.set_search_pattern("");
+                self.text_area.set_search_style(Style::default());
+            }
+        }
     }
 
     pub fn reset_input(&mut self) {
         self.text_area = TextArea::default();
         self.mention = None;
         self.configure_textarea();
+    }
+
+    pub fn request_exit(&mut self) -> bool {
+        self.request_exit_inner(false)
+    }
+
+    pub fn request_exit_from_signal(&mut self) -> bool {
+        self.request_exit_inner(true)
+    }
+
+    fn request_exit_inner(&mut self, from_signal: bool) -> bool {
+        let now = Instant::now();
+
+        if let Some((last_at, last_from_signal)) = self.last_exit_press {
+            let duplicate = last_from_signal != from_signal
+                && now.duration_since(last_at) < Duration::from_millis(250);
+            if duplicate {
+                return false;
+            }
+        }
+        self.last_exit_press = Some((now, from_signal));
+
+        if let Some(armed_at) = self.exit_time {
+            if now.duration_since(armed_at) <= EXIT_CONFIRM_WINDOW {
+                self.exit_time = None;
+                self.last_exit_press = None;
+                return true;
+            }
+        }
+
+        self.exit_time = Some(now);
+        false
+    }
+
+    pub fn reset_exit_armed(&mut self) {
+        self.exit_time = None;
+        self.last_exit_press = None;
+    }
+
+    pub fn exit_armed(&self) -> bool {
+        self.exit_time
+            .is_some_and(|armed_at| armed_at.elapsed() <= EXIT_CONFIRM_WINDOW)
     }
 
     pub fn refresh_mentions(&mut self) {
@@ -251,13 +315,15 @@ impl App {
             content: prompt.clone(),
             message_type: MessageType::Prompt,
         });
-
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.turn_cancell_tx = Some(cancel_tx);
         self.reset_input();
         let context_files = self.extract_context_files();
         if let Some(tx) = &mut self.agent_tx {
             let _ = tx.send(AgentRequest::RunTurn {
                 prompt,
                 context_files,
+                cancel_rx,
             });
         }
 
@@ -266,6 +332,14 @@ impl App {
     }
 
     fn extract_context_files(&self) -> Vec<String> {
+        if let Some(ref mention) = self.mention {
+            return mention
+                .entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect();
+        }
+
         vec![]
     }
 
@@ -435,5 +509,22 @@ mod tests {
 
         assert_eq!(app.messages.last().unwrap().content, "respuesta");
         assert_eq!(app.status, Status::Idle);
+    }
+
+    #[test]
+    fn exit_requires_second_press_within_window() {
+        let mut app = App::default();
+
+        assert!(!app.request_exit());
+        assert!(app.exit_armed());
+        assert!(!app.request_exit_from_signal());
+        assert!(app.exit_armed());
+        assert!(app.request_exit());
+        assert!(!app.exit_armed());
+
+        assert!(!app.request_exit());
+        app.reset_exit_armed();
+        assert!(!app.exit_armed());
+        assert!(!app.request_exit());
     }
 }

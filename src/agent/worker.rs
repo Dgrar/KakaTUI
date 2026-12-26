@@ -1,6 +1,6 @@
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender},
-    oneshot,
+    oneshot, watch,
 };
 
 use crate::{
@@ -15,6 +15,7 @@ pub enum AgentRequest {
     RunTurn {
         prompt: String,
         context_files: Vec<String>,
+        cancel_rx: watch::Receiver<bool>,
     },
     ChangeModel(String),
     Cancel,
@@ -26,6 +27,7 @@ pub enum AgentRequest {
 
 pub enum AgentEvent {
     Started,
+    Cancelled,
     AskConfirmation {
         command: String,
         responder: oneshot::Sender<bool>,
