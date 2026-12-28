@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier, Style};
 use tokio::sync::{mpsc::UnboundedSender, oneshot::Sender, watch};
 use tui_textarea::TextArea;
 
-use crate::agent::worker::AgentRequest;
+use crate::agent::worker::{AgentRequest, QuestionAnswerType, ToolQuestion};
 
 use super::{
     command::{COMMANDS, MODELS, SlashCommand},
@@ -47,6 +47,14 @@ pub struct App {
     pub agent_tx: Option<UnboundedSender<AgentRequest>>,
     pub asked_command: Option<String>,
     pub permission_responder: Option<Sender<bool>>,
+    pub tool_questions: Vec<ToolQuestion>,
+    pub tool_question_index: usize,
+    pub tool_question_option_index: usize,
+    pub tool_question_answers: Vec<Option<String>>,
+    pub tool_question_custom_answers: Vec<Option<String>>,
+    pub tool_question_editing_other: bool,
+    pub tool_question_other_input: String,
+    pub tool_questions_responder: Option<Sender<QuestionAnswerType>>,
     pub reasoning_pending: String,
     pub pending_finish: Option<AgentTurnOutput>,
     pub wrapped_messages: Vec<WrappedMessage>,
@@ -79,6 +87,14 @@ impl Default for App {
             agent_tx: None,
             asked_command: None,
             permission_responder: None,
+            tool_questions: Vec::new(),
+            tool_question_index: 0,
+            tool_question_option_index: 0,
+            tool_question_answers: Vec::new(),
+            tool_question_custom_answers: Vec::new(),
+            tool_question_editing_other: false,
+            tool_question_other_input: String::new(),
+            tool_questions_responder: None,
             reasoning_pending: String::new(),
             pending_finish: None,
             wrapped_messages: Vec::new(),
@@ -460,6 +476,342 @@ impl App {
         self.popup_index = 0;
     }
 
+    pub fn start_tool_questions(
+        &mut self,
+        questions: Vec<ToolQuestion>,
+        responder: Sender<QuestionAnswerType>,
+    ) {
+        if questions.is_empty() {
+            let _ = responder.send(QuestionAnswerType::cancell);
+            return;
+        }
+
+        self.tool_question_answers = vec![None; questions.len()];
+        self.tool_question_custom_answers = vec![None; questions.len()];
+        self.tool_question_editing_other = false;
+        self.tool_question_other_input.clear();
+        self.tool_questions = questions;
+        self.tool_question_index = 0;
+        self.tool_question_option_index = 0;
+        self.tool_questions_responder = Some(responder);
+        self.active_popup = ActivePopup::Questions;
+        self.popup_index = 0;
+        self.mention = None;
+    }
+
+    pub fn current_tool_question(&self) -> Option<&ToolQuestion> {
+        self.tool_questions.get(self.tool_question_index)
+    }
+
+    pub fn clear_tool_questions(&mut self) {
+        self.tool_questions.clear();
+        self.tool_question_answers.clear();
+        self.tool_question_custom_answers.clear();
+        self.tool_question_editing_other = false;
+        self.tool_question_other_input.clear();
+        self.tool_question_index = 0;
+        self.tool_question_option_index = 0;
+        self.tool_questions_responder = None;
+        if self.active_popup == ActivePopup::Questions {
+            self.active_popup = ActivePopup::None;
+        }
+        self.popup_index = 0;
+    }
+
+    pub fn cancel_tool_questions(&mut self) {
+        if let Some(responder) = self.tool_questions_responder.take() {
+            let _ = responder.send(QuestionAnswerType::cancell);
+        }
+        self.clear_tool_questions();
+    }
+
+    pub fn tool_question_on_review(&self) -> bool {
+        !self.tool_questions.is_empty()
+            && self.tool_question_index >= self.tool_questions.len()
+    }
+
+    pub fn tool_question_option_count(&self, question: &ToolQuestion) -> usize {
+        question.options.len()
+            + if Self::tool_question_has_other_option(question) {
+                0
+            } else {
+                1
+            }
+    }
+
+    pub fn tool_question_is_other_option(&self, question: &ToolQuestion, index: usize) -> bool {
+        if let Some(option) = question.options.get(index) {
+            Self::tool_question_is_other_label(option)
+        } else {
+            index == question.options.len()
+                && !Self::tool_question_has_other_option(question)
+        }
+    }
+
+    pub fn tool_question_option_label(&self, question: &ToolQuestion, index: usize) -> String {
+        question
+            .options
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| "Other...".to_string())
+    }
+
+    fn tool_question_is_other_label(option: &str) -> bool {
+        let label = option.trim().to_lowercase();
+        matches!(label.as_str(), "other" | "other..." | "otro" | "otro...")
+            || label.starts_with("other:")
+            || label.starts_with("otro:")
+    }
+
+    fn tool_question_has_other_option(question: &ToolQuestion) -> bool {
+        question
+            .options
+            .iter()
+            .any(|option| Self::tool_question_is_other_label(option))
+    }
+
+    fn tool_question_other_index(&self, question: &ToolQuestion) -> usize {
+        question
+            .options
+            .iter()
+            .position(|option| Self::tool_question_is_other_label(option))
+            .unwrap_or(question.options.len())
+    }
+
+    pub fn move_tool_question_option(&mut self, delta: isize) {
+        if self.tool_question_on_review() {
+            let max = self.tool_questions.len();
+            if delta < 0 {
+                self.tool_question_option_index =
+                    self.tool_question_option_index.saturating_sub(1);
+            } else {
+                self.tool_question_option_index =
+                    (self.tool_question_option_index + 1).min(max);
+            }
+            return;
+        }
+
+        let Some(question) = self.current_tool_question() else {
+            return;
+        };
+        let count = self.tool_question_option_count(question);
+        if count == 0 {
+            return;
+        }
+
+        if delta < 0 {
+            self.tool_question_option_index = self.tool_question_option_index.saturating_sub(1);
+        } else {
+            self.tool_question_option_index =
+                (self.tool_question_option_index + 1).min(count - 1);
+        }
+    }
+
+    pub fn move_tool_question(&mut self, delta: isize) {
+        if self.tool_questions.is_empty() {
+            return;
+        }
+
+        let next = if delta < 0 {
+            self.tool_question_index.saturating_sub(1)
+        } else {
+            (self.tool_question_index + 1).min(self.tool_questions.len())
+        };
+        self.move_tool_question_to(next);
+    }
+
+    fn move_tool_question_to(&mut self, index: usize) {
+        self.tool_question_editing_other = false;
+        self.tool_question_other_input.clear();
+
+        if index >= self.tool_questions.len() {
+            self.tool_question_index = self.tool_questions.len();
+            self.tool_question_option_index = 0;
+            return;
+        }
+
+        self.tool_question_index = index;
+        let answer = self.tool_question_answers.get(index).and_then(|a| a.as_ref());
+        let custom = self.tool_question_custom_answers.get(index).and_then(|a| a.as_ref());
+        self.tool_question_option_index = match (answer, custom) {
+            (_, Some(_)) => self
+                .tool_questions
+                .get(index)
+                .map(|question| self.tool_question_other_index(question))
+                .unwrap_or(0),
+            (Some(answer), None) => self
+                .tool_questions
+                .get(index)
+                .and_then(|question| {
+                    question.options.iter().position(|option| option == answer)
+                })
+                .unwrap_or(0),
+            _ => 0,
+        };
+        if let Some(custom) = self.tool_question_custom_answers.get(index).and_then(|a| a.as_ref())
+        {
+            self.tool_question_other_input = custom.clone();
+        }
+    }
+
+    pub fn answer_current_tool_question(&mut self) {
+        if self.tool_question_on_review() {
+            self.activate_tool_question_review_row();
+            return;
+        }
+        self.answer_tool_question_option(self.tool_question_option_index);
+    }
+
+    pub fn answer_tool_question_option(&mut self, option_index: usize) {
+        if self.tool_question_on_review() {
+            return;
+        }
+
+        let current = self.tool_question_index;
+        let (is_other, option) = {
+            let Some(question) = self.current_tool_question() else {
+                return;
+            };
+            (
+                self.tool_question_is_other_option(question, option_index),
+                question.options.get(option_index).cloned(),
+            )
+        };
+
+        self.ensure_tool_question_answer_slots();
+
+        if is_other {
+            self.tool_question_option_index = option_index;
+            self.tool_question_editing_other = true;
+            self.tool_question_other_input = self
+                .tool_question_custom_answers
+                .get(current)
+                .and_then(|answer| answer.clone())
+                .unwrap_or_default();
+            return;
+        }
+
+        let Some(option) = option else {
+            return;
+        };
+
+        self.tool_question_option_index = option_index;
+        self.tool_question_editing_other = false;
+        self.tool_question_custom_answers[current] = None;
+        self.tool_question_answers[current] = Some(option);
+        self.after_tool_question_answered();
+    }
+
+    pub fn go_to_tool_question(&mut self, index: usize) {
+        self.move_tool_question_to(index);
+    }
+
+    pub fn activate_tool_question_review_row(&mut self) {
+        if !self.tool_question_on_review() {
+            return;
+        }
+
+        let selected = self.tool_question_option_index;
+        if selected >= self.tool_questions.len() {
+            if self
+                .tool_question_answers
+                .iter()
+                .all(|answer| answer.is_some())
+            {
+                self.submit_tool_question_answers();
+            } else if let Some(next) = self
+                .tool_question_answers
+                .iter()
+                .position(|answer| answer.is_none())
+            {
+                self.move_tool_question_to(next);
+            }
+            return;
+        }
+
+        self.move_tool_question_to(selected);
+    }
+
+    pub fn push_tool_question_other_char(&mut self, c: char) {
+        if self.tool_question_editing_other {
+            self.tool_question_other_input.push(c);
+        }
+    }
+
+    pub fn pop_tool_question_other_char(&mut self) {
+        if self.tool_question_editing_other {
+            self.tool_question_other_input.pop();
+        }
+    }
+
+    pub fn cancel_tool_question_other_edit(&mut self) {
+        self.tool_question_editing_other = false;
+    }
+
+    pub fn confirm_tool_question_other(&mut self) {
+        if !self.tool_question_editing_other || self.tool_question_on_review() {
+            return;
+        }
+
+        let text = self.tool_question_other_input.trim().to_string();
+        self.tool_question_editing_other = false;
+        if text.is_empty() {
+            return;
+        }
+
+        self.ensure_tool_question_answer_slots();
+        let current = self.tool_question_index;
+        self.tool_question_custom_answers[current] = Some(text.clone());
+        self.tool_question_answers[current] = Some(text);
+        self.after_tool_question_answered();
+    }
+
+    pub fn submit_tool_question_answers(&mut self) {
+        let answers: Vec<String> = self
+            .tool_question_answers
+            .iter()
+            .map(|answer| answer.clone().unwrap_or_default())
+            .collect();
+
+        if let Some(responder) = self.tool_questions_responder.take() {
+            let _ = responder.send(QuestionAnswerType::responses(answers));
+        }
+        self.clear_tool_questions();
+    }
+
+    fn ensure_tool_question_answer_slots(&mut self) {
+        if self.tool_question_answers.len() != self.tool_questions.len() {
+            self.tool_question_answers
+                .resize_with(self.tool_questions.len(), || None);
+        }
+        if self.tool_question_custom_answers.len() != self.tool_questions.len() {
+            self.tool_question_custom_answers
+                .resize_with(self.tool_questions.len(), || None);
+        }
+    }
+
+    fn after_tool_question_answered(&mut self) {
+        if self
+            .tool_question_answers
+            .iter()
+            .all(|answer| answer.is_some())
+        {
+            self.tool_question_index = self.tool_questions.len();
+            self.tool_question_option_index = 0;
+            self.tool_question_editing_other = false;
+            self.tool_question_other_input.clear();
+            return;
+        }
+
+        if let Some(next) = self
+            .tool_question_answers
+            .iter()
+            .position(|answer| answer.is_none())
+        {
+            self.move_tool_question_to(next);
+        }
+    }
+
     pub fn is_exam_active(&self) -> bool {
         self.status == Status::Examining && self.question_index < self.questions.len()
     }
@@ -509,6 +861,96 @@ mod tests {
 
         assert_eq!(app.messages.last().unwrap().content, "respuesta");
         assert_eq!(app.status, Status::Idle);
+    }
+
+    #[test]
+    fn tool_question_flow_submits_all_answers() {
+        let mut app = App::default();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        app.start_tool_questions(
+            vec![
+                ToolQuestion {
+                    title: "¿Base de datos?".to_string(),
+                    options: vec!["PostgreSQL".to_string(), "MySQL".to_string()],
+                },
+                ToolQuestion {
+                    title: "¿Qué verificamos?".to_string(),
+                    options: vec!["Tests".to_string(), "Build".to_string()],
+                },
+            ],
+            tx,
+        );
+
+        assert_eq!(app.active_popup, ActivePopup::Questions);
+        app.move_tool_question_option(1);
+        app.answer_current_tool_question();
+        assert_eq!(app.tool_question_index, 1);
+
+        app.answer_current_tool_question();
+        assert!(app.tool_question_on_review());
+        assert_eq!(app.active_popup, ActivePopup::Questions);
+
+        app.move_tool_question_option(1);
+        app.move_tool_question_option(1);
+        app.activate_tool_question_review_row();
+        assert_eq!(app.active_popup, ActivePopup::None);
+        match rx.try_recv() {
+            Ok(QuestionAnswerType::responses(answers)) => {
+                assert_eq!(answers, vec!["MySQL".to_string(), "Tests".to_string()]);
+            }
+            _ => panic!("se esperaban respuestas de las tool questions"),
+        }
+    }
+
+    #[test]
+    fn tool_question_other_allows_custom_answer() {
+        let mut app = App::default();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        app.start_tool_questions(
+            vec![ToolQuestion {
+                title: "¿Base de datos?".to_string(),
+                options: vec!["PostgreSQL".to_string(), "MySQL".to_string()],
+            }],
+            tx,
+        );
+
+        app.answer_tool_question_option(2);
+        assert!(app.tool_question_editing_other);
+        assert_eq!(app.tool_question_answers[0], None);
+
+        for c in "SQLite".chars() {
+            app.push_tool_question_other_char(c);
+        }
+        app.confirm_tool_question_other();
+
+        assert!(!app.tool_question_editing_other);
+        assert!(app.tool_question_on_review());
+        assert_eq!(app.tool_question_custom_answers[0].as_deref(), Some("SQLite"));
+
+        app.move_tool_question_option(1);
+        app.activate_tool_question_review_row();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(QuestionAnswerType::responses(ref answers)) if answers == &["SQLite".to_string()]
+        ));
+    }
+
+    #[test]
+    fn tool_question_cancel_sends_cancell() {
+        let mut app = App::default();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        app.start_tool_questions(
+            vec![ToolQuestion {
+                title: "¿Seguimos?".to_string(),
+                options: vec!["Sí".to_string(), "No".to_string()],
+            }],
+            tx,
+        );
+
+        app.cancel_tool_questions();
+
+        assert_eq!(app.active_popup, ActivePopup::None);
+        assert!(matches!(rx.try_recv(), Ok(QuestionAnswerType::cancell)));
     }
 
     #[test]

@@ -6,4 +6,5 @@ pub enum ActivePopup {
     Models,
     Mode,
     Confirmation,
+    Questions,
 }

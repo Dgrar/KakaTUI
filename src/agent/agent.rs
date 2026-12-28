@@ -10,14 +10,17 @@ use crate::{
             write::write_file,
         },
         traits::{CodingAgent, Judge},
-        worker::{AgentEvent, AgentRequest},
+        worker::{AgentEvent, AgentRequest, QuestionAnswerType, to_response_string},
     },
     app::types::AgentTurnOutput,
 };
 use color_eyre::{Result, eyre::eyre};
 use reqwest::Client;
-use std::path::{Path, PathBuf};
 use std::result::Result::Ok;
+use std::{
+    fmt::format,
+    path::{Path, PathBuf},
+};
 use tokio::sync::oneshot;
 use tokio::sync::{
     mpsc::{self, UnboundedReceiver, UnboundedSender},
@@ -175,6 +178,42 @@ async fn handle_request(
                                     let _ = eval_trans.send(AgentEvent::Error(format!(
                                         "Error al escribir {path}: {e}"
                                     )));
+                                }
+                            }
+                        }
+                        ToolArgs::Questions { questions } => {
+                            let (tx, rx) = oneshot::channel();
+                            let titles = questions.iter().map(|q| q.title.clone()).collect();
+                            let _ = eval_trans.send(AgentEvent::AskToolQuestions {
+                                questions,
+                                responder: tx,
+                            });
+
+                            tokio::select! {
+                                biased;
+                                _ = wait_for_cancel(&mut cancel_rx) => {
+                                    cancelled = true;
+                                    break 'turn;
+                                }
+                                answer = rx => match answer {
+                                    Ok(QuestionAnswerType::responses(answers)) => {
+                                        context.push_tool_result(
+                                            name,
+                                            to_response_string(titles, answers),
+                                        );
+                                        pending_tool = None;
+                                    }
+                                    Ok(QuestionAnswerType::cancell) => {
+                                        context.push_tool_result(
+                                            name,
+                                            "Cancelled by user".to_string(),
+                                        );
+                                        pending_tool = None;
+                                    }
+                                    Err(e) => {
+                                        let _ = eval_trans
+                                            .send(AgentEvent::Error(format!("Error: {e}")));
+                                    }
                                 }
                             }
                         }

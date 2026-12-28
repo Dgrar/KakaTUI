@@ -17,7 +17,7 @@ use crate::{
         commands::{
             help::render_help_window, mode::render_mode_window, models::render_models_window,
         },
-        exam::create_exam_window,
+        exam::create_exam_window, tool_questions::render_tool_questions,
     },
 };
 
@@ -49,6 +49,7 @@ pub fn chat(frame: &mut Frame, app: &mut App) {
         ActivePopup::Models => render_models_window(frame, app),
         ActivePopup::Mode => render_mode_window(frame, app),
         ActivePopup::Confirmation => render_bash_confirm(frame, app),
+        ActivePopup::Questions => render_tool_questions(frame, app),
         ActivePopup::None => {}
     }
 

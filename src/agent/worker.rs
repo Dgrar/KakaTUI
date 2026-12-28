@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender},
     oneshot, watch,
@@ -32,6 +33,10 @@ pub enum AgentEvent {
         command: String,
         responder: oneshot::Sender<bool>,
     },
+    AskToolQuestions {
+        questions: Vec<ToolQuestion>,
+        responder: oneshot::Sender<QuestionAnswerType>,
+    },
     ReasoningDelta(String),
     Delta(String),
     ToolCall(String),
@@ -40,4 +45,25 @@ pub enum AgentEvent {
     QuestionReady(Question),
     VeredictReady(Veredict),
     Error(String),
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToolQuestion {
+    pub title: String,
+    pub options: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum QuestionAnswerType {
+    responses(Vec<String>),
+    cancell,
+}
+
+pub fn to_response_string(titles: Vec<String>, answers: Vec<String>) -> String {
+    titles
+        .iter()
+        .zip(answers)
+        .enumerate()
+        .map(|(i, (title, answer))| format!("Question {}: {}. Answer:{}\n", i, title, answer))
+        .collect()
 }

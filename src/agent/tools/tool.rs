@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::from_str;
+
+use crate::agent::worker::ToolQuestion;
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case")]
 pub enum ToolArgs {
@@ -16,6 +19,9 @@ pub enum ToolArgs {
     Write {
         path: String,
         content: String,
+    },
+    Questions {
+        questions: Vec<ToolQuestion>,
     },
 }
 
@@ -36,6 +42,7 @@ impl ToolArgs {
                 path: _,
                 content: _,
             } => "write".to_string(),
+            Self::Questions { questions: _ } => "questions".to_string(),
         }
     }
 
@@ -55,8 +62,20 @@ impl ToolArgs {
                 cmd,
                 args,
                 timeout_secs: _,
-            } => format!("bash {cmd} args {:?}", args),
+            } => format!("bash {cmd} args {}", args.join(" ")),
             ToolArgs::Write { path, content } => format!("Write {path}"),
+            ToolArgs::Questions { questions } => questions
+                .iter()
+                .enumerate()
+                .map(|(i, question)| {
+                    format!(
+                        "Question {}: {} Options: {}\n",
+                        i + 1,
+                        question.title,
+                        question.options.join(", ")
+                    )
+                })
+                .collect::<String>(),
         }
     }
 
@@ -153,9 +172,24 @@ mod tests {
                 .is_none()
         );
         assert!(
-            ToolArgs::from_tool_call(r#"{"name": "bash"}"#)
+            ToolArgs::from_tool_call(r#"{"name":"bash"}"#)
                 .await
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn parses_questions_tool() {
+        let msg = r#"{"name":"questions","arguments":{"questions":[{"title":"¿Qué base de datos usamos?","options":["PostgreSQL","MySQL"]}]}}"#;
+        let parsed = ToolArgs::from_tool_call(msg).await;
+
+        assert!(matches!(
+            parsed,
+            Some(ToolArgs::Questions { ref questions })
+                if questions.len() == 1
+                    && questions[0].title == "¿Qué base de datos usamos?"
+                    && questions[0].options == ["PostgreSQL", "MySQL"]
+        ));
+        assert_eq!(parsed.unwrap().name(), "questions");
     }
 }

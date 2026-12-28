@@ -288,7 +288,90 @@ impl App {
                 (_, KeyCode::Char('n' | 'N')) => self.resolve_confirmation(false),
                 _ => {}
             },
+            ActivePopup::Questions => self.handle_tool_questions_key(key),
             ActivePopup::None => {}
+        }
+    }
+
+    fn handle_tool_questions_key(&mut self, key: KeyEvent) {
+        if self.tool_question_editing_other {
+            match (key.modifiers, key.code) {
+                (KeyModifiers::NONE, KeyCode::Esc) => {
+                    self.cancel_tool_question_other_edit();
+                }
+                (modifiers, KeyCode::Char('c' | 'C'))
+                    if modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    if let Some(tx) = &self.turn_cancell_tx {
+                        let _ = tx.send(true);
+                    }
+                    self.cancel_tool_questions();
+                }
+                (KeyModifiers::NONE, KeyCode::Enter) => {
+                    self.confirm_tool_question_other();
+                }
+                (modifiers, KeyCode::Backspace)
+                    if !modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    self.pop_tool_question_other_char();
+                }
+                (modifiers, KeyCode::Char(c))
+                    if modifiers.contains(KeyModifiers::CONTROL)
+                        && modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    self.push_tool_question_other_char(c);
+                }
+                (modifiers, KeyCode::Char(c))
+                    if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+                {
+                    self.push_tool_question_other_char(c);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Esc) => self.cancel_tool_questions(),
+            (modifiers, KeyCode::Char('c' | 'C'))
+                if modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                if let Some(tx) = &self.turn_cancell_tx {
+                    let _ = tx.send(true);
+                }
+                self.cancel_tool_questions();
+            }
+            (KeyModifiers::NONE, KeyCode::Up) => {
+                self.move_tool_question_option(-1);
+            }
+            (KeyModifiers::NONE, KeyCode::Down) => {
+                self.move_tool_question_option(1);
+            }
+            (KeyModifiers::NONE, KeyCode::Left) => {
+                self.move_tool_question(-1);
+            }
+            (KeyModifiers::NONE, KeyCode::Right) => {
+                self.move_tool_question(1);
+            }
+            (KeyModifiers::NONE, KeyCode::Tab) => {
+                self.move_tool_question(1);
+            }
+            (_, KeyCode::BackTab) => {
+                self.move_tool_question(-1);
+            }
+            (KeyModifiers::NONE, KeyCode::Enter) => {
+                self.answer_current_tool_question();
+            }
+            (_, KeyCode::Char(ch)) if ('1'..='9').contains(&ch) => {
+                if let Some(index) = ch.to_digit(10).map(|d| (d as usize).saturating_sub(1)) {
+                    if self.tool_question_on_review() {
+                        self.go_to_tool_question(index);
+                    } else {
+                        self.answer_tool_question_option(index);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -440,6 +523,7 @@ impl App {
             }
             AgentEvent::Error(err) => {
                 self.flush_reasoning();
+                self.clear_tool_questions();
                 self.messages.push(Message {
                     content: err,
                     message_type: super::MessageType::Error,
@@ -454,10 +538,18 @@ impl App {
                 self.popup_index = 0;
                 self.mention = None;
             }
+            AgentEvent::AskToolQuestions {
+                questions,
+                responder,
+            } => {
+                self.flush_reasoning();
+                self.start_tool_questions(questions, responder);
+            }
             AgentEvent::Cancelled => {
                 self.flush_reasoning();
                 self.pending_finish = None;
                 self.permission_responder = None;
+                self.clear_tool_questions();
                 self.active_popup = ActivePopup::None;
                 self.status = Status::Idle;
                 self.turn_cancell_tx = None;
