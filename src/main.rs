@@ -2,7 +2,6 @@ use color_eyre::Result;
 mod agent;
 mod app;
 mod ui;
-
 use ui::terminal::execute_tui;
 
 use crate::app::App;

@@ -8,10 +8,29 @@ use reqwest::{
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::agent::{context::ContextInfo, worker::AgentEvent};
+use async_trait::async_trait;
+
+use crate::{
+    agent::{context::ContextInfo, traits::CodingAgent, worker::AgentEvent},
+};
 
 const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 pub const DEFAULT_MODEL: &str = "openrouter/free";
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OpenRouterCodingAgent;
+
+#[async_trait]
+impl CodingAgent for OpenRouterCodingAgent {
+    async fn run_turn(
+        &mut self,
+        context: &ContextInfo,
+        client: &Client,
+        events: &UnboundedSender<AgentEvent>,
+    ) -> Result<String> {
+        run_turn(context, client, events).await
+    }
+}
 
 pub async fn run_turn(
     context: &ContextInfo,

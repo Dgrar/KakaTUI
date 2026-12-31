@@ -3,7 +3,9 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Margin},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Wrap,
+    },
 };
 use tui_big_text::{BigText, BigTextBuilder, PixelSize};
 
@@ -148,8 +150,33 @@ pub fn create_exam_window(frame: &mut Frame, app: &App) {
             let description = Paragraph::new("Responde con una oración corta");
             frame.render_widget(description, layout[1]);
 
+            let accent = get_footed_color(&app.mode);
+            let input = if app.exam_short_input.is_empty() {
+                Span::styled(
+                    "(escribe tu respuesta)",
+                    Style::default().fg(Color::DarkGray),
+                )
+            } else {
+                Span::styled(
+                    app.exam_short_input.as_str(),
+                    Style::default().fg(accent).add_modifier(Modifier::BOLD),
+                )
+            };
+            let answer_line = Paragraph::new(Line::from(vec![
+                Span::styled("Respuesta: ", Style::default().fg(Color::DarkGray)),
+                input,
+                Span::styled("▌", Style::default().fg(accent)),
+            ]))
+            .wrap(Wrap { trim: true });
+            frame.render_widget(answer_line, layout[2]);
+
+            let footer_text = if app.exam_responder.is_some() {
+                "Enter guardar y continuar · ←/→ cambiar pregunta · Ctrl+C cancelar turno"
+            } else {
+                "Esc to close"
+            };
             let footer = Paragraph::new(Span::styled(
-                "Esc to close",
+                footer_text,
                 Style::default().fg(Color::DarkGray),
             ));
 

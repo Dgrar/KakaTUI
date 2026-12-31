@@ -386,6 +386,19 @@ impl App {
                 .resize(self.questions.len(), ExamAnswer::default());
         }
 
+        let before_index = self.question_index;
+
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('c' | 'C'))
+        {
+            if self.exam_responder.is_some() {
+                if let Some(tx) = &self.turn_cancell_tx {
+                    let _ = tx.send(true);
+                }
+            }
+            return Ok(());
+        }
+
         let (option_count, question_type) = {
             let Some(question) = self.questions.get(self.question_index) else {
                 return Ok(());
@@ -395,7 +408,11 @@ impl App {
 
         match question_type {
             QuestionType::OneCorrect(_) => match (key.modifiers, key.code) {
-                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(),
+                (KeyModifiers::NONE, KeyCode::Esc) => {
+                    if self.exam_responder.is_none() {
+                        self.close_exam();
+                    }
+                }
                 (KeyModifiers::NONE, KeyCode::Up) => {
                     self.popup_index = self.popup_index.saturating_sub(1);
                 }
@@ -423,7 +440,11 @@ impl App {
                 _ => {}
             },
             QuestionType::MultipleElection(_) => match (key.modifiers, key.code) {
-                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(),
+                (KeyModifiers::NONE, KeyCode::Esc) => {
+                    if self.exam_responder.is_none() {
+                        self.close_exam();
+                    }
+                }
                 (KeyModifiers::NONE, KeyCode::Up) => {
                     self.popup_index = self.popup_index.saturating_sub(1);
                 }
@@ -459,19 +480,51 @@ impl App {
                 _ => {}
             },
             QuestionType::ShortAnswer => match (key.modifiers, key.code) {
-                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(),
+                (KeyModifiers::NONE, KeyCode::Esc) => {
+                    if self.exam_responder.is_none() {
+                        self.close_exam();
+                    }
+                }
                 (KeyModifiers::NONE, KeyCode::Left) => {
+                    self.save_exam_short_answer();
                     self.question_index = self.question_index.saturating_sub(1)
                 }
                 (KeyModifiers::NONE, KeyCode::Right)
                     if self.question_index < self.questions.len() - 1 =>
                 {
+                    self.save_exam_short_answer();
                     self.question_index += 1
+                }
+                (KeyModifiers::NONE, KeyCode::Enter) => {
+                    self.save_exam_short_answer();
+                    if self.question_index < self.questions.len() - 1 {
+                        self.question_index += 1;
+                    }
+                }
+                (modifiers, KeyCode::Backspace)
+                    if !modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    self.exam_short_input.pop();
+                }
+                (modifiers, KeyCode::Char(c))
+                    if modifiers.contains(KeyModifiers::CONTROL)
+                        && modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    self.exam_short_input.push(c);
+                }
+                (modifiers, KeyCode::Char(c))
+                    if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+                {
+                    self.exam_short_input.push(c);
                 }
                 _ => {}
             },
             QuestionType::Submit => match (key.modifiers, key.code) {
-                (KeyModifiers::NONE, KeyCode::Esc) => self.close_exam(), // Esto es debug, en el examen real tendrás que completarlo
+                (KeyModifiers::NONE, KeyCode::Esc) => {
+                    if self.exam_responder.is_none() {
+                        self.close_exam();
+                    }
+                } // Esto es debug, en el examen real tendrás que completarlo
                 (KeyModifiers::NONE, KeyCode::Left) => {
                     self.popup_index = self.popup_index.saturating_sub(1);
                 }
@@ -481,7 +534,13 @@ impl App {
                     }
                 }
                 (KeyModifiers::NONE, KeyCode::Enter) => {
-                    if self.current_grade.is_some() {
+                    if self.exam_responder.is_some() {
+                        if self.popup_index == 0 {
+                            self.question_index = self.questions.len().saturating_sub(2);
+                        } else {
+                            self.submit_tool_exam();
+                        }
+                    } else if self.current_grade.is_some() {
                         self.close_exam();
                         self.questions.clear();
                         self.create_lock()?;
@@ -497,8 +556,14 @@ impl App {
                 _ => {}
             },
         }
+
+        if self.question_index != before_index {
+            self.sync_exam_short_input();
+        }
+
         Ok(())
     }
+
     fn apply_agent_event(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Started => {
@@ -524,6 +589,7 @@ impl App {
             AgentEvent::Error(err) => {
                 self.flush_reasoning();
                 self.clear_tool_questions();
+                self.clear_tool_exam();
                 self.messages.push(Message {
                     content: err,
                     message_type: super::MessageType::Error,
@@ -545,11 +611,19 @@ impl App {
                 self.flush_reasoning();
                 self.start_tool_questions(questions, responder);
             }
+            AgentEvent::AskExam {
+                questions,
+                responder,
+            } => {
+                self.flush_reasoning();
+                self.start_tool_exam(questions, responder);
+            }
             AgentEvent::Cancelled => {
                 self.flush_reasoning();
                 self.pending_finish = None;
                 self.permission_responder = None;
                 self.clear_tool_questions();
+                self.clear_tool_exam();
                 self.active_popup = ActivePopup::None;
                 self.status = Status::Idle;
                 self.turn_cancell_tx = None;

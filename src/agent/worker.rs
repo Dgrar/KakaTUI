@@ -5,10 +5,13 @@ use tokio::sync::{
 };
 
 use crate::{
-    agent::traits::{CodingAgent, Judge},
+    agent::{
+        actions::judge_action::ExamOutcome,
+        traits::{CodingAgent, Judge},
+    },
     app::{
         exam::Question,
-        types::{AgentTurnOutput, Veredict},
+        types::{AgentTurnOutput, ExamSpec, ExamSubmission, Veredict},
     },
 };
 
@@ -42,7 +45,10 @@ pub enum AgentEvent {
     ToolCall(String),
     ToolOutput(String),
     Finished(AgentTurnOutput),
-    QuestionReady(Question),
+    AskExam {
+        questions: ExamSpec,
+        responder: oneshot::Sender<ExamSubmission>,
+    },
     VeredictReady(Veredict),
     Error(String),
 }
@@ -66,4 +72,15 @@ pub fn to_response_string(titles: Vec<String>, answers: Vec<String>) -> String {
         .enumerate()
         .map(|(i, (title, answer))| format!("Question {}: {}. Answer:{}\n", i, title, answer))
         .collect()
+}
+
+pub async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *cancel_rx.borrow() {
+            return;
+        }
+        if cancel_rx.changed().await.is_err() {
+            return;
+        }
+    }
 }

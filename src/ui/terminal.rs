@@ -16,17 +16,21 @@ use ratatui::{
     },
 };
 
+use reqwest::Client;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
-    agent::{agent::spawn_agent, worker::AgentRequest},
+    agent::{actions::judge_types::OpenRouterJudge, agent::spawn_agent, worker::AgentRequest},
     app::{App, EventResult, events::drain_agent_events, status::Status},
     ui::screens::chat::chat,
 };
 
 pub async fn execute_tui(app: &mut App) -> Result<()> {
     app.configure_textarea();
-    let (tx, mut rx) = spawn_agent();
+    let (tx, mut rx) = spawn_agent(OpenRouterJudge::new(
+        Client::new(),
+        "openrouter/free".to_string(),
+    ));
     app.agent_tx = Some(tx);
     color_eyre::install()?;
 
@@ -62,7 +66,7 @@ pub fn render(
         drain_agent_events(app, rx);
 
         if ctrl_c.swap(false, Ordering::SeqCst) {
-            if app.status == Status::Working {
+            if app.status != Status::Idle {
                 if let Some(tx) = &app.turn_cancell_tx {
                     let _ = tx.send(true);
                 }

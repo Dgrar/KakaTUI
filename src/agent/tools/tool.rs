@@ -23,6 +23,12 @@ pub enum ToolArgs {
     Questions {
         questions: Vec<ToolQuestion>,
     },
+    #[serde(rename = "exam")]
+    CreateExam {
+        reason: Option<String>,
+        topic: Option<String>,
+        question_count: Option<usize>,
+    },
 }
 
 impl ToolArgs {
@@ -43,6 +49,11 @@ impl ToolArgs {
                 content: _,
             } => "write".to_string(),
             Self::Questions { questions: _ } => "questions".to_string(),
+            Self::CreateExam {
+                reason: _,
+                topic: _,
+                question_count: _,
+            } => "exam".to_string(),
         }
     }
 
@@ -76,6 +87,16 @@ impl ToolArgs {
                     )
                 })
                 .collect::<String>(),
+            Self::CreateExam {
+                reason,
+                topic,
+                question_count,
+            } => format!(
+                "Reason:{}. Topic:{}, question_count: {}",
+                reason.clone().unwrap_or("None".to_string()),
+                topic.clone().unwrap_or("None".to_string()),
+                question_count.unwrap_or(5)
+            ),
         }
     }
 
@@ -191,5 +212,22 @@ mod tests {
                     && questions[0].options == ["PostgreSQL", "MySQL"]
         ));
         assert_eq!(parsed.unwrap().name(), "questions");
+    }
+
+    #[tokio::test]
+    async fn parses_exam_tool() {
+        let msg = r#"{"name":"exam","arguments":{"reason":"He cambiado la autenticación","topic":"login y sesiones","question_count":3}}"#;
+        let parsed = ToolArgs::from_tool_call(msg).await;
+
+        assert!(matches!(
+            parsed,
+            Some(ToolArgs::CreateExam {
+                ref reason,
+                ref topic,
+                question_count: Some(3),
+            }) if reason.as_deref() == Some("He cambiado la autenticación")
+                && topic.as_deref() == Some("login y sesiones")
+        ));
+        assert_eq!(parsed.unwrap().name(), "exam");
     }
 }

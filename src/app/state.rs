@@ -19,12 +19,20 @@ use super::{
     mode::Mode,
     popup::ActivePopup,
     status::Status,
-    types::AgentTurnOutput,
+    types::{AgentTurnOutput, ExamQuestion, ExamQuestionKind, ExamSpec, ExamSubmission},
     wrap::WrappedMessage,
 };
 
 const REASONING_CHARS_PER_TICK: usize = 12;
 const EXIT_CONFIRM_WINDOW: Duration = Duration::from_secs(2);
+
+fn exam_options_array(options: &[String]) -> [String; 4] {
+    let mut array = [String::new(), String::new(), String::new(), String::new()];
+    for (index, option) in options.iter().take(4).enumerate() {
+        array[index] = option.clone();
+    }
+    array
+}
 
 #[derive(Debug)]
 pub struct App {
@@ -47,6 +55,8 @@ pub struct App {
     pub agent_tx: Option<UnboundedSender<AgentRequest>>,
     pub asked_command: Option<String>,
     pub permission_responder: Option<Sender<bool>>,
+    pub exam_responder: Option<Sender<ExamSubmission>>,
+    pub exam_short_input: String,
     pub tool_questions: Vec<ToolQuestion>,
     pub tool_question_index: usize,
     pub tool_question_option_index: usize,
@@ -87,6 +97,8 @@ impl Default for App {
             agent_tx: None,
             asked_command: None,
             permission_responder: None,
+            exam_responder: None,
+            exam_short_input: String::new(),
             tool_questions: Vec::new(),
             tool_question_index: 0,
             tool_question_option_index: 0,
@@ -474,6 +486,90 @@ impl App {
         self.asked_command = None;
         self.active_popup = ActivePopup::None;
         self.popup_index = 0;
+    }
+
+    pub fn start_tool_exam(&mut self, spec: ExamSpec, responder: Sender<ExamSubmission>) {
+        let mut questions: Vec<Question> = spec
+            .questions
+            .into_iter()
+            .map(|question| {
+                let question_type = match question.kind {
+                    ExamQuestionKind::OneCorrect {
+                        options,
+                        correct_index,
+                    } => QuestionType::OneCorrect((exam_options_array(&options), correct_index)),
+                    ExamQuestionKind::Multiple {
+                        options,
+                        correct_indices,
+                    } => QuestionType::MultipleElection((
+                        exam_options_array(&options),
+                        correct_indices,
+                    )),
+                    ExamQuestionKind::Short { .. } => QuestionType::ShortAnswer,
+                };
+                Question {
+                    question: question.title,
+                    question_type,
+                }
+            })
+            .collect();
+        questions.push(Question {
+            question: "Submit".to_string(),
+            question_type: QuestionType::Submit,
+        });
+
+        self.answers = vec![ExamAnswer::None; questions.len()];
+        self.questions = questions;
+        self.question_index = 0;
+        self.popup_index = 0;
+        self.current_grade = None;
+        self.exam_short_input.clear();
+        self.exam_responder = Some(responder);
+        self.status = Status::Examining;
+        self.mention = None;
+    }
+
+    pub fn submit_tool_exam(&mut self) {
+        let Some(responder) = self.exam_responder.take() else {
+            return;
+        };
+
+        let real_len = self.questions.len().saturating_sub(1);
+        let answers = self.answers.iter().take(real_len).cloned().collect();
+        let _ = responder.send(ExamSubmission { answers });
+
+        self.clear_tool_exam_state();
+        self.status = Status::Working;
+    }
+
+    pub fn clear_tool_exam(&mut self) {
+        self.exam_responder = None;
+        self.clear_tool_exam_state();
+        if self.status == Status::Examining {
+            self.status = Status::Idle;
+        }
+    }
+
+    fn clear_tool_exam_state(&mut self) {
+        self.questions.clear();
+        self.answers.clear();
+        self.question_index = 0;
+        self.popup_index = 0;
+        self.current_grade = None;
+        self.exam_short_input.clear();
+    }
+
+    pub fn sync_exam_short_input(&mut self) {
+        self.exam_short_input = match self.current_answer() {
+            Some(ExamAnswer::ShortAnswer(text)) => text.clone(),
+            _ => String::new(),
+        };
+    }
+
+    pub fn save_exam_short_answer(&mut self) {
+        if let Some(answer) = self.answers.get_mut(self.question_index) {
+            *answer = ExamAnswer::ShortAnswer(self.exam_short_input.clone());
+        }
     }
 
     pub fn start_tool_questions(
@@ -951,6 +1047,44 @@ mod tests {
 
         assert_eq!(app.active_popup, ActivePopup::None);
         assert!(matches!(rx.try_recv(), Ok(QuestionAnswerType::cancell)));
+    }
+
+    #[test]
+    fn tool_exam_submission_excludes_submit_page() {
+        let mut app = App::default();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        app.start_tool_exam(
+            ExamSpec {
+                questions: vec![ExamQuestion {
+                    title: "¿Capital?".to_string(),
+                    kind: ExamQuestionKind::OneCorrect {
+                        options: vec![
+                            "Madrid".to_string(),
+                            "París".to_string(),
+                            "Roma".to_string(),
+                            "Berlín".to_string(),
+                        ],
+                        correct_index: 1,
+                    },
+                }],
+            },
+            tx,
+        );
+
+        assert_eq!(app.status, Status::Examining);
+        assert_eq!(app.questions.len(), 2);
+        app.answers[0] = ExamAnswer::OneAnswer(1);
+        app.question_index = 1;
+        app.submit_tool_exam();
+
+        assert_eq!(app.status, Status::Working);
+        assert!(app.questions.is_empty());
+        match rx.try_recv() {
+            Ok(submission) => {
+                assert_eq!(submission.answers, vec![ExamAnswer::OneAnswer(1)]);
+            }
+            _ => panic!("se esperaba la submission del examen"),
+        }
     }
 
     #[test]

@@ -1,6 +1,9 @@
 use crate::{
     agent::{
-        actions::run_turn::{DEFAULT_MODEL, run_turn},
+        actions::{
+            judge_action::{ExamOutcome, format_exam_result, run_blocking_exam},
+            run_turn::{DEFAULT_MODEL, OpenRouterCodingAgent},
+        },
         context::{ContextInfo, build_user_content},
         response::AgentResponse,
         tools::{
@@ -10,9 +13,11 @@ use crate::{
             write::write_file,
         },
         traits::{CodingAgent, Judge},
-        worker::{AgentEvent, AgentRequest, QuestionAnswerType, to_response_string},
+        worker::{
+            AgentEvent, AgentRequest, QuestionAnswerType, to_response_string, wait_for_cancel,
+        },
     },
-    app::types::AgentTurnOutput,
+    app::types::{AgentTurnOutput, ExamContext, ExamRequest, FileChange},
 };
 use color_eyre::{Result, eyre::eyre};
 use reqwest::Client;
@@ -29,9 +34,9 @@ use tokio::sync::{
 
 const MAX_LOOP_ITERATIONS: usize = 10;
 
-pub fn spawn_agent(/*agent:A */) -> (UnboundedSender<AgentRequest>, UnboundedReceiver<AgentEvent>)
-/* where
-    A: CodingAgent + Judge + Send + 'static,*/
+pub fn spawn_agent<J>(judge: J) -> (UnboundedSender<AgentRequest>, UnboundedReceiver<AgentEvent>)
+where
+    J: Judge + Send + 'static,
 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     // Camino TUI -> Worker
@@ -41,9 +46,21 @@ pub fn spawn_agent(/*agent:A */) -> (UnboundedSender<AgentRequest>, UnboundedRec
 
     tokio::spawn(async move {
         let client = Client::new();
+        let mut coding_agent = OpenRouterCodingAgent;
+        let mut judge = judge;
         let mut context = ContextInfo::new(&root, DEFAULT_MODEL.to_string());
         while let Some(req) = req_recept.recv().await {
-            if let Err(err) = handle_request(req, &eval_trans, &client, &root, &mut context).await {
+            if let Err(err) = handle_request(
+                req,
+                &eval_trans,
+                &client,
+                &mut coding_agent,
+                &mut judge,
+                &root,
+                &mut context,
+            )
+            .await
+            {
                 let _ = eval_trans.send(AgentEvent::Error(err.to_string()));
             }
         }
@@ -52,13 +69,21 @@ pub fn spawn_agent(/*agent:A */) -> (UnboundedSender<AgentRequest>, UnboundedRec
     (req_trans, eval_recept)
 }
 
-async fn handle_request(
+async fn handle_request<A, J>(
     req: AgentRequest,
     eval_trans: &UnboundedSender<AgentEvent>,
     client: &Client,
+    coding_agent: &mut A,
+    judge: &mut J,
     root: &Path,
     context: &mut ContextInfo,
-) -> Result<()> {
+) -> Result<()>
+where
+    A: CodingAgent,
+    J: Judge,
+{
+    let _ = judge;
+
     match req {
         AgentRequest::RunTurn {
             prompt,
@@ -70,6 +95,7 @@ async fn handle_request(
             let mut finished = false;
             let mut cancelled = false;
             let mut pending_tool: Option<String> = None;
+            let mut turn_changes: Vec<FileChange> = Vec::new();
 
             'turn: for _ in 0..MAX_LOOP_ITERATIONS {
                 if *cancel_rx.borrow() {
@@ -80,7 +106,7 @@ async fn handle_request(
                 let reply = tokio::select! {
                     biased;
                     _ = wait_for_cancel(&mut cancel_rx) => { cancelled = true; break 'turn; }
-                    r = run_turn(context, client, eval_trans) => r?,
+                    r = coding_agent.run_turn(context, client, eval_trans) => r?,
                 };
 
                 if let Some(tool) = ToolArgs::from_tool_call(&reply).await {
@@ -171,6 +197,11 @@ async fn handle_request(
                             match write_file(root, path.clone(), content).await {
                                 Ok(out) => {
                                     context.push_tool_result(&name, out.for_agent.clone());
+                                    turn_changes.push(FileChange {
+                                        path: path.clone(),
+                                        diff: String::new(),
+                                        summary: out.for_agent.clone(),
+                                    });
                                     let _ = eval_trans.send(AgentEvent::ToolOutput(out.for_agent));
                                 }
                                 Err(e) => {
@@ -217,6 +248,54 @@ async fn handle_request(
                                 }
                             }
                         }
+                        ToolArgs::CreateExam {
+                            reason,
+                            topic,
+                            question_count,
+                        } => {
+                            let request = ExamRequest {
+                                reason,
+                                topic,
+                                question_count: question_count.unwrap_or(3),
+                            };
+                            let exam_context = ExamContext {
+                                prompt_summary: prompt.clone(),
+                                changes: turn_changes.clone(),
+                            };
+
+                            match run_blocking_exam(
+                                judge,
+                                eval_trans,
+                                &mut cancel_rx,
+                                exam_context,
+                                &request,
+                            )
+                            .await
+                            {
+                                ExamOutcome::Completed(result) => {
+                                    let status = if result.passed { "passed" } else { "failed" };
+                                    let _ = eval_trans.send(AgentEvent::ToolOutput(format!(
+                                        "Exam: {:.1}/10 {}",
+                                        result.score * 10.0,
+                                        status
+                                    )));
+                                    context.push_tool_result(&name, format_exam_result(&result));
+                                    pending_tool = None;
+                                }
+                                ExamOutcome::Unavailable(err) => {
+                                    let _ = eval_trans.send(AgentEvent::ToolOutput(format!(
+                                        "Exam unavailable: {err}"
+                                    )));
+                                    context
+                                        .push_tool_result(&name, format!("Exam unavailable: {err}"));
+                                    pending_tool = None;
+                                }
+                                ExamOutcome::Cancelled => {
+                                    cancelled = true;
+                                    break 'turn;
+                                }
+                            }
+                        }
                     }
                 } else {
                     let response = AgentResponse::from_message(&reply)
@@ -250,15 +329,4 @@ async fn handle_request(
         _ => {}
     }
     Ok(())
-}
-
-async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
-    loop {
-        if *cancel_rx.borrow() {
-            return;
-        }
-        if cancel_rx.changed().await.is_err() {
-            return;
-        }
-    }
 }
